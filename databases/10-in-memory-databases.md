@@ -790,15 +790,51 @@ Redis uses two mechanisms to expire keys:
 
 1. **Lazy expiration:** On every key access, check if expired. If yes, delete it. Cost: O(1) per access.
 
-2. **Active expiration:** A periodic task (default: 10 Hz) that:
+2. **Active expiration:** a background cycle (`hz`, default 10 times per second) walks the
+   table of keys that have a TTL and deletes the expired ones it finds. Since Redis 6 it walks
+   the buckets **in order with a cursor** (before 6 it sampled random keys):
    ```
+   per database, per cycle (Redis 6 to 8, default active-expire-effort = 1):
    repeat:
-       1. Sample 20 keys from the expires dict
-       2. Delete all that are expired
-       3. If >25% were expired, repeat immediately
-       4. Otherwise, wait until next cycle
+       1. Check the next ~20 keys after the cursor
+       2. Delete the expired ones
+       3. If more than 10% of them were expired, repeat immediately
+          (before Redis 6: random sample, threshold 25%)
+       4. Otherwise stop until the next cycle
    ```
-   This is time-limited to avoid blocking the event loop (25% of CPU time max per cycle).
+   The slow cycle may use up to 25% of one CPU; a short "fast" cycle (≤1 ms) also runs before
+   the event loop sleeps when the estimated share of stale keys is high. `active-expire-effort`
+   (1-10) raises keys per loop (20 → 65), lowers the threshold (10% → 1%) and allows more CPU.
+
+**The consequence: an expired key is invisible, not gone.** `GET` returns nil and `TTL` returns
+-2 the moment it expires (lazy check), but until the active cycle reaches it the key still uses
+memory and is still counted by `DBSIZE` and `INFO keyspace`. When expired keys are a small share
+of all keys with a TTL, each loop finds fewer than 10% expired and stops, so cleanup crawls.
+
+**Measured (Redis 7.0.15 and 8.10.3, same results; 100-byte values).**
+
+| Setup | What happened after the 5 s TTL |
+|---|---|
+| 200k keys, all with a 5 s TTL | all 200k gone within ~1 s of expiring; memory 45 MB → 1 MB |
+| 2M keys with 1-day TTL + 200k with 5 s TTL (9%), same database | **~25 deleted per second**: after 2 minutes 197k of 200k expired keys were still in memory and counted by `DBSIZE`. A full pass at this rate takes about 2-3 hours |
+| same, 400k short-TTL keys (17%) | ~100 per second; 388k still present after 2 minutes |
+| same as row 2, `hz 100` | ~250 per second (10× faster): 170k left after 2 minutes |
+| same as row 2, `active-expire-effort 10` | 178k deleted in 60 s, then stalled with ~16-21k left (below the 1% threshold) |
+| same as row 2, short-TTL keys in **their own database** (`SELECT 1`) | all 200k gone within ~1 s |
+
+Why 25 per second: one loop of 20 keys per cycle × 10 cycles per second = ~200 keys checked per
+second, and 9% of them are expired.
+
+**What to do:**
+
+- Keep short-lived keys (sessions, rate-limit counters, locks) **apart** from long-lived cache
+  entries: a separate logical database, or a separate instance. Redis Cluster supports only
+  database 0, so there it means a separate instance.
+- Or raise `hz` (costs CPU even when idle; redis.conf advises staying at or below 100) or
+  `active-expire-effort`.
+- Size memory and alerts for **expired-but-not-yet-deleted** keys. `DBSIZE` and `used_memory`
+  include them; `INFO stats` `expired_stale_perc` estimates their share.
+- Don't use `DBSIZE` / `INFO keyspace` as a count of live sessions.
 
 #### Memory Optimization Tips
 
