@@ -1,0 +1,11 @@
+# Graphite (carbon + graphite-web behind nginx) serving the Whisper files that
+# generate_fleet.py wrote. Lab only: no auth, bound to localhost.
+services:
+  graphite:
+    image: graphiteapp/graphite-statsd:1.1.10-5
+    ports:
+      - "127.0.0.1:8080:80"     # graphite-web render API + UI
+      - "127.0.0.1:2003:2003"   # carbon plaintext, if you want to push your own points
+    volumes:
+      - ./data/whisper:/opt/graphite/storage/whisper
+    restart: unless-stopped

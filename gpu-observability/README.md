@@ -26,7 +26,8 @@ Different readers want different things. Pick a path:
 | **Platform engineer building from scratch** | Implementing the stack | 01 → 02 → 03 → 08 → 09 → 10 → 07 → Appendix B |
 | **SRE / on-call** | Owning the pager | 00 → 06 → 07 → 10 → 16 → Appendix C |
 | **ML engineer wiring jobs into the stack** | Instrumenting workloads | 00 → 04 → 11 → 14 → 15 |
-| **Capacity / FinOps** | Cost & efficiency | 05 → 12 → 17 → 13 |
+| **Capacity / FinOps** | Cost & efficiency | 05 → 12 → 17 → 18 → 13 |
+| **Inherited a Graphite / M3 stack** | Answering capacity questions in Graphite | 00 → 05 → 18 → 12 |
 | **Data / analytics engineer** | Building the SQL layer over GPU telemetry | 01 → 08 → 17 → 12 |
 | **Incident debugger** | Studying real failures | 16 → walk back into referenced chapters as needed |
 
@@ -347,6 +348,20 @@ The OLAP path that Prometheus cannot serve: exporters → Kafka → Hive/Iceberg
 
 ---
 
+### 18. Graphite Query Language for GPU Capacity Management
+**`18-graphite-query-language-for-gpu-capacity.md`** · lab: [`labs/graphite-capacity/`](labs/graphite-capacity/README.md)
+
+Graphite / M3 as a GPU capacity tool, taught through one fleet (10 services × 8 H100) and 10 tasks with solutions that were checked against graphite-web.
+
+- Naming GPU metrics as dotted paths: node positions, 0/1 booleans, shipping denominators; storage-schema rollups that flatten peaks
+- The language in one table: combine-across vs transform-along-time vs collapse-to-a-number vs filter
+- **From requirement to query**: five questions (unit, axis, statistic, window, output shape) and the confusing pairs: `nPercentile` vs `percentileOfSeries`, `summarize` vs `movingAverage`, `averageSeries` vs `averageAbove`, `groupByNode` vs `applyByNode`, "p95 of the sum" vs "sum of p95s"
+- Masks with `isNonNull(removeBelowValue(…))` for "metric B where condition A" queries
+- Tasks: inventory, real utilization, held-idle GPUs in $, worst-GPU memory, hot-GPU routing, throttling capacity loss, burstiness, SLO-breaking throughput, growth runway, showback and pooling
+- A capacity-review one-pager that turns the ten answers into decisions
+
+---
+
 ## Appendices
 
 ### Appendix A — Glossary
@@ -379,6 +394,7 @@ Mermaid decision trees for the seven most common ops scenarios: GPU slow, traini
 | 6 | 13, 14, 15 | Multi-tenancy, LLM, and distributed training |
 | 7 | 17 | Lakehouse / SQL analytics path for FinOps and capacity |
 | 8 | 16 | Synthesis: walk a real incident through every layer |
+| 9 | 18 | Graphite / M3 capacity analytics (if that is your stack) |
 
 ---
 

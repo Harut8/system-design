@@ -1,6 +1,6 @@
 # GPU Observability — Tasks
 
-Practice for the 22 documents in this folder. Theory tells you what
+Practice for the 23 documents in this folder. Theory tells you what
 `DCGM_FI_DEV_GPU_UTIL` means; only doing this tells you what it means *when it lies to you*.
 
 Each task names the document it belongs to. Do the task, then re-skim the document — the
@@ -207,6 +207,19 @@ Budget roughly $150 across the whole track. Setup instructions for the simulated
 46. Answer these three in SQL: *utilization by team by month, trending?* · *which workloads
     consumed the most stranded capacity last quarter?* · *what would rightsizing the worst ten
     have saved?* Those are the questions leadership actually asks.
+
+## 18 — Graphite query language for GPU capacity
+
+The chapter carries its own ten tasks with solutions and a runnable lab
+(`labs/graphite-capacity/`: synthetic 80-GPU fleet, stock Graphite in Docker, 14 self-checking
+solutions). Two extra exercises on top:
+
+47. Before reading any solution, write Q1–Q5 (unit, axis, statistic, window, output shape) for
+    all ten tasks. Compare with the chapter. Every mismatch is an axis or statistic you would
+    have got wrong in production.
+48. Port tasks 3, 5 and 10 to PromQL against the simulated fleet. Note which Graphite idioms
+    (`applyByNode` masks, positional `divideSeriesLists`) became label joins, and which got
+    simpler.
 
 ---
 

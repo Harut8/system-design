@@ -322,7 +322,7 @@ errors_total / ignoring (status) requests_total
 
 M3QL is the query language native to **M3**, the open-source TSDB Uber built when their Graphite/Carbon stack hit a wall (~2015) and which now backs metrics at a few of the largest fleets in the world. M3 also speaks PromQL (with extensions) and Graphite Carbon line protocol; M3QL is its third dialect — a Graphite-compatible, **pipeline-based** query language that thinks of time series as **named flows transformed by composable functions** rather than as label-vector algebra.
 
-If you ever inherit a fleet running M3, Graphite, KairosDB, or any Graphite-compatible store, M3QL is what the dashboards and alert rules look like. It's also worth reading even if you don't run M3: many of the function shapes (`asPercent`, `holtWintersAberration`, `nPercentile`, `summarize`) are the closest thing the metrics world has to standard library functions and they keep showing up across vendors.
+If you ever inherit a fleet running M3, Graphite, KairosDB, or any Graphite-compatible store, M3QL is what the dashboards and alert rules look like. It's also worth reading even if you don't run M3: many of the function shapes (`asPercent`, `holtWintersAberration`, `nPercentile`, `summarize`) are the closest thing the metrics world has to standard library functions and they keep showing up across vendors. For an applied walk-through (ten GPU capacity questions answered in Graphite, with a runnable lab), see [GPU observability chapter 18](../gpu-observability/18-graphite-query-language-for-gpu-capacity.md).
 
 #### 2.11.1 Mental Model — Series Names, Not Label Vectors
 

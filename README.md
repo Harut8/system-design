@@ -51,7 +51,7 @@ your p99 alert pages at 3 a.m. for nothing.
 | [`kubernetes/`](kubernetes/ROADMAP.md) | Linux primitives, etcd, API server, scheduler and kubelet internals, CNI/Cilium/eBPF, CSI, operators, multi-tenancy, supply-chain security | 46 |
 | [`k8s-learn/`](k8s-learn/README.md) | Hands-on Kubernetes task sheets with manifests | 14 |
 | [`sre-observability/`](sre-observability/ROADMAP.md) | OpenTelemetry, instrumentation, telemetry storage and query layers, SLO engineering, on-call, cardinality and cost | 47 |
-| [`gpu-observability/`](gpu-observability/README.md) | DCGM internals, GPU cluster telemetry, utilization efficiency, failure detection, LLM inference and training observability | 23 |
+| [`gpu-observability/`](gpu-observability/README.md) | DCGM internals, GPU cluster telemetry, utilization efficiency, failure detection, LLM inference and training observability, capacity analytics in SQL and Graphite | 24 |
 | [`ai-rag/`](ai-rag/README.md) | Embeddings, chunking, vector indexes, hybrid retrieval and reranking, evaluation methodology, agents and orchestration, plus labs | 21 + labs |
 | [`identity/`](identity/README.md) | AuthN/AuthZ end to end: passwords and passkeys, sessions, JWT/JWKS, OAuth 2.x and PKCE, OIDC, `.well-known` discovery, hardening (PAR, DPoP, token exchange, FAPI), credential and token storage, SAML/SCIM, RBAC/ReBAC/policy engines, workload identity (mTLS, SPIFFE), MCP and A2A authorization, agent identity, registries and gateways, human-in-the-loop, Okta/Auth0/Entra/Keycloak mapped to protocols | 19 + labs |
 | [`tasks/`](tasks/README.md) · [`solutions/`](solutions/README.md) | 21 interview-style design problems, Mid to Staff level, each with a full solution and an interview kit | 21 |
