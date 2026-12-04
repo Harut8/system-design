@@ -244,6 +244,52 @@ Storage:
     - MySQL: collation is per-column (e.g., utf8mb4_unicode_ci)
 ```
 
+### MySQL's `utf8` Is Not UTF-8
+
+> **In plain words.** In MySQL, `utf8` means `utf8mb3`: at most 3 bytes per character. Real UTF-8 needs up to 4, so emoji, many rare CJK characters and math symbols cannot be stored. The real UTF-8 is called `utf8mb4`.
+
+Characters in the Basic Multilingual Plane (Latin, Cyrillic, common CJK, €, ☃) take 1-3 bytes and
+work in both. Everything above U+FFFF takes 4 bytes in UTF-8: emoji (😀 is `F0 9F 98 80`), skin-tone
+and flag sequences, CJK Extension B (𠜎), mathematical letters (𝐀).
+
+The new-server default has been `utf8mb4` since MySQL 8.0, so the trap is **explicit**: a migration,
+ORM setting or tutorial that says `CHARSET=utf8`, a connection string with `charset=utf8`, or an old
+schema. Even in MySQL 9.x, `utf8` still resolves to `utf8mb3` unless the
+`INTERPRET_UTF8_AS_UTF8MB4` SQL mode is enabled; `utf8mb3` is deprecated.
+
+**Measured (MySQL 8.0.46):**
+
+| Case | Result |
+|---|---|
+| `CREATE TABLE ... CHARSET=utf8` | Created as `utf8mb3`, with only a deprecation warning (3719) |
+| Insert `'Great product 😀 would buy again'`, strict mode (default) | `ERROR 1366: Incorrect string value: '\xF0\x9F\x98\x80...'`: the whole row is rejected |
+| Same insert, `sql_mode = ''` (older setups) | Accepted with a warning; stored as `'Great product ? would buy again'`. **The emoji is gone for good** |
+| `'Привет, 你好, Ünïcødé, €, ☃'` | Stored correctly (all ≤ 3 bytes) |
+| `'𠜎 / 𝐀 / 👍🏽 / 🇦🇲'`, non-strict | `'? / ? / ?? / ??'` |
+| `utf8mb4` column, all of the above | Stored correctly |
+| `utf8mb4` column, but the **connection** is `utf8` (`--default-character-set=utf8`) | Insert: `ERROR 1366`. Reading a correct row: `'Great product ? would buy again'`, although `HEX()` shows the emoji bytes are in the table |
+
+The last row is the sneaky one: the table can be right and the app still breaks, because the
+client-server connection is converted to `utf8mb3`.
+
+**Fix:**
+
+```sql
+-- table and columns (rebuilds data when needed)
+ALTER TABLE comments CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+-- connection: charset=utf8mb4 in the DSN / driver options, or
+SET NAMES utf8mb4;
+```
+
+Converting is not always cheap. Measured on 1M rows: a non-indexed `VARCHAR(200)` converted
+`ALGORITHM=INPLACE, LOCK=NONE` in **14 ms** (metadata only: the 2-byte length prefix did not
+change); an **indexed** `VARCHAR(64)` was refused in place (`Cannot change column type INPLACE`) and
+took **10 s with `ALGORITHM=COPY`**, which blocks writes for the duration. Index limits also shrink
+in characters (the same byte limit holds 4-byte characters), for example `INDEX(col(255))` on
+`utf8mb3` becomes `INDEX(col(191))` on `utf8mb4` with 767-byte row formats. For big tables, plan the
+conversion like any other blocking migration (online schema-change tools such as `gh-ost` or
+`pt-online-schema-change`).
+
 ### Date and Time Encoding
 
 ```
