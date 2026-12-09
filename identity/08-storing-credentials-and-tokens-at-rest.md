@@ -144,6 +144,33 @@ you 100 ms of CPU each.
 the digest (base64), because raw digests contain NUL bytes that some bcrypt implementations treat as terminators,
 shrinking the effective password. Easier: use Argon2id.
 
+**It bites hardest when you bcrypt a concatenation.** Okta (security advisory, 1 Nov 2024) built an AD/LDAP
+delegated-auth cache key as `bcrypt(userId + username + password)`. With a username of 52+ characters, userId +
+username already filled the 72 bytes, the password was cut off, and a cached login matched **any** password. It
+needed MFA off and the cache to be used first (agent unreachable). It was live from 23 July to 30 October 2024;
+Okta moved the key to PBKDF2.
+
+**Measured** (key = 20-char user id + 53-char username + password, then checked with other passwords):
+
+| Library | `"wrong"` password | empty password |
+|---|---|---|
+| Python `bcrypt` 4.2.1 | **True** | **True** |
+| Python `bcrypt` 5.1.0 | `ValueError: password cannot be longer than 72 bytes` on hashing | — |
+| Node `bcrypt` 6.0.0 | **true** | **true** |
+| Node `bcryptjs` 3.0.3 | **true** | **true** |
+
+Plain passwords hit it too: 72 × `a` and 72 × `a` + `"anything"` verify as the same password. Bytes, not characters:
+18 emoji (4 bytes each) are already 72 bytes.
+
+**Rules:**
+
+- Never feed bcrypt anything but the password itself. For keys built from several fields, use HMAC-SHA-256 or a KDF
+  without an input limit (PBKDF2, Argon2id).
+- Reject passwords over 72 **bytes** at the API (count UTF-8 bytes), or pre-hash with an encoded digest as above.
+  Never truncate silently.
+- Upgrading Python `bcrypt` to 5.x turns silent truncation into an exception: handle it before it reaches users.
+- For new systems, Argon2id has no such limit.
+
 **Pepper, done properly:** `argon2id(HMAC-SHA-256(pepper, password))`, with the pepper in a KMS or HSM (or at least a
 secrets manager, not the DB or the repo). Store a `pepper_version` column so you can rotate.
 
