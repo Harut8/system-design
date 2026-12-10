@@ -1049,6 +1049,49 @@ curl https://api.stripe.com/v1/charges \
   -d currency=usd
 ```
 
+### 4.8 Regex on User Input (ReDoS)
+
+> **In plain words.** Most regex engines (Python `re`, JavaScript, Java, PCRE, .NET) find a match by trying possibilities and backtracking. For some patterns, a short input that almost matches makes them try millions of paths. One request can pin a CPU core for seconds or minutes, and an attacker only has to send it again.
+
+**Two famous outages:**
+
+- **Stack Overflow, 20 July 2016, 34 minutes.** A post contained about 20,000 consecutive whitespace
+  characters, not at the end of the line. The trim regex `^[\s\u200c]+|[\s\u200c]+$` is quadratic on
+  that input, and the post was on the home page, so every home-page view ran it. The regex was replaced
+  with a substring function.
+- **Cloudflare, 2 July 2019, 27 minutes.** A new WAF rule contained a regex with `.*(?:.*=.*)`; it
+  exhausted every CPU core handling HTTP/HTTPS traffic worldwide. The Lua WAF used PCRE, which
+  backtracks and had no protection against a runaway expression.
+
+**Measured** (Python 3.13 `re`, Node 22, and RE2 via `google-re2`, which never backtracks):
+
+| Pattern and input | Python `re` | Node | RE2 |
+|---|---|---|---|
+| Stack Overflow trim, `"x" + 20,000 spaces + "x"` | **1.3 s** | 147 ms | 0.2 ms |
+| same, 40,000 spaces | 6.3 s | 653 ms | 0.2 ms |
+| `.*.*=.*;` (Cloudflare's shape), `"x=" + 2,000 x` | 1.1 s | 1.5 s | 0.2 ms |
+| same, 4,000 x | 10 s | 12 s | 0.2 ms |
+| same, 8,000 x | **77 s** | — | 0.2 ms |
+| `^(a+)+$`, 28 × `a` + `!` | 9.5 s (+2 characters ≈ 4× slower) | 9.1 s | 0.1 ms |
+
+`str.strip()` on the 20,000-space string: 0.002 ms. Doubling the input made the quadratic case about 4-5×
+slower, the `.*.*=.*` case about 8× (cubic) and each 2 extra characters made the nested quantifier about
+4× slower (exponential). A busy endpoint at 1 s per request on a 4-core server serves 4 requests per second.
+
+**Danger signs in a pattern:** nested quantifiers (`(a+)+`, `(\w+\s?)*`), several `.*` that can match
+the same text (`.*.*=.*`), alternations that overlap (`(a|aa)+`), all applied to input you don't control.
+
+**Rules:**
+
+- Prefer a linear-time engine for untrusted input: RE2 (Python `google-re2`, Go `regexp`, Rust `regex`
+  are linear by design). They don't support backreferences or lookaround, which is the price.
+- Use plain string functions when they do the job (`strip`, `split`, `startswith`).
+- Cap the input length before matching; most fields have no reason to be 20,000 characters long.
+- Python 3.11+ has possessive quantifiers and atomic groups: `^(?:a++)+$` on the same input took 0.16 ms.
+- Run regex-heavy work with a timeout or in a separate worker, so one input can't stall the event loop
+  (Python: catastrophic backtracking holds the GIL, see python-mastery ch 24).
+- Test patterns with "almost matching" input in CI, and keep a ReDoS linter or dependency scanner on.
+
 ---
 
 ## 5. Evolution Patterns
