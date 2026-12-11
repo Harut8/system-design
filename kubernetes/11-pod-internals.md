@@ -500,7 +500,7 @@ A Pod with any gate is *not eligible for scheduling*. It stays in `Pending` with
 
 ### 4.17 `resourceClaims` (DRA — Dynamic Resource Allocation)
 
-Beta/GA-progress in recent releases. Lets Pods request resources via ResourceClaim objects (e.g., a GPU with a specific feature). The DRA scheduler plugin drives binding. Forward-ref [ch 21](21-resource-management-and-qos.md).
+GA since 1.34 (`resource.k8s.io/v1`, structured parameters). Lets Pods request resources via ResourceClaim objects (e.g., a GPU with a specific feature). The DRA scheduler plugin drives binding. Forward-ref [ch 21](21-resource-management-and-qos.md).
 
 ### 4.18 `spec.resources` (pod-level resources, 1.32+ alpha)
 

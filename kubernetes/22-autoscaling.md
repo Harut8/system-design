@@ -1188,9 +1188,9 @@ The painful truth about VPA pre-Kubernetes 1.27: changing a pod's resources requ
 
 Steady-state time for the rolled-resize of a 10-pod deployment with PDB `maxUnavailable: 1`: ~10 × (pod startup + readiness probe) ≈ 5-15 minutes. During that window, the workload runs with mixed sizing.
 
-### In-place pod resize (1.27+, beta in 1.33)
+### In-place pod resize (alpha 1.27, beta 1.33, GA 1.35)
 
-KEP-1287 introduced the `resize` subresource on Pods. With the `InPlacePodVerticalScaling` feature gate enabled, you can PATCH a running pod's `containers[*].resources` and the kubelet adjusts the container's cgroup limits without restart.
+KEP-1287 introduced the `resize` subresource on Pods. The `InPlacePodVerticalScaling` feature is on by default since 1.33 and GA since 1.35: you can PATCH a running pod's `containers[*].resources` and the kubelet adjusts the container's cgroup limits without restart.
 
 ```bash
 kubectl patch pod checkout-7d8f-xx --subresource resize --patch '
@@ -1227,7 +1227,7 @@ For production today:
 - **`updateMode: Initial`** for new workloads. Their first pod gets the recommendation at creation, but a pod sitting at 100m → 500m boundary won't churn.
 - **`updateMode: Auto`** only for tolerant workloads — batch jobs, ML training pods, dev clusters.
 
-We will revisit in a year when in-place resize ships GA broadly.
+In-place resize itself is GA since 1.35, so the open question is VPA: watch for its `InPlaceOrRecreate` mode to mature before you rely on `Auto` for latency-sensitive services.
 
 ---
 
