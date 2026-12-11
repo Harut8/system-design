@@ -116,7 +116,7 @@ Retention: 7 days
 At 10M scale, this architecture requires:
 
 1. **Elasticsearch Cluster** - 15+ nodes with 3+ master nodes
-2. **Kafka Cluster** - 20+ brokers with ZooKeeper/KRaft
+2. **Kafka Cluster** - 20+ brokers in KRaft mode (Kafka 4.0 removed ZooKeeper)
 3. **Redis Cluster** - 100+ GB across multiple nodes
 4. **PostgreSQL Shards** - 16-32 shards for write distribution
 5. **Multi-Region** - 3-5 regions for global coverage

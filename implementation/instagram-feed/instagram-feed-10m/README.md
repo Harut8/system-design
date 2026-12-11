@@ -88,7 +88,7 @@ Storage/month:     ~500 GB posts + 50 TB media
 docker-compose up -d
 
 # Or start individually
-docker-compose up -d postgres redis kafka zookeeper
+docker-compose up -d postgres redis kafka
 
 # Run services
 docker-compose up -d feed-service post-service worker-service
