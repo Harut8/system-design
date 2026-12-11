@@ -367,12 +367,15 @@ def to_mcp_tool(tool: ToolDefinition) -> dict:
         "name": f"{tool.namespace}.{tool.metadata.name}",
         "description": tool.spec.description,
         "inputSchema": tool.spec.input_schema,
-        # MCP has no first-class output/error schema or annotations field
-        # (as of the spec version this platform targets); we fold the
-        # non-destructive/read-only signal into the description as a
-        # best-effort hint for MCP-only clients, and rely on our own
-        # gateway enforcing the real policy regardless of what the client
-        # advertises or claims to have read.
+        "outputSchema": tool.spec.output_schema,      # MCP 2025-06-18+: structured output
+        "annotations": {                              # MCP 2025-03-26+: untrusted hints
+            "readOnlyHint": tool.annotations.read_only,
+            "destructiveHint": tool.annotations.destructive,
+            "idempotentHint": tool.annotations.idempotent,
+        },
+        # The hints only inform MCP clients (for example, whether to ask the
+        # user before a call). Our own gateway still enforces the real policy
+        # regardless of what a client advertises or claims to have read.
     }
 ```
 
@@ -383,11 +386,20 @@ restrictive setting (`destructive: true, requires_approval: true`) until a
 human owner reviews and relaxes them. This means an MCP tool is never
 auto-trusted into the catalog with dangerous defaults.
 
-The platform deliberately does **not** delegate authorization or credential
-injection to the MCP server itself — MCP has no standardized authz/credop
-model as of this design, and the org's mandate ("nothing calls anything
-without going through validation, authz, and audit") requires the platform
-to remain in the loop regardless of transport.
+MCP does now standardize transport-level authorization: since the 2025-06-18
+spec an HTTP MCP server is an OAuth 2.1 resource server (Protected Resource
+Metadata, Resource Indicators per RFC 8707), and 2025-11-25 added client ID
+metadata documents and URL-mode elicitation for finishing an OAuth flow (see
+`ai-rag/26` §7). That answers "may this client talk to this server". It does
+not answer "may this agent, acting for this user, call `refund_order` for
+$500 now", and server-declared annotations are hints a lying server can set.
+So the platform still does **not** delegate per-call authorization or
+credential injection to the MCP server: the gateway validates, authorizes and
+audits every call, and when it calls a remote MCP server it does so as an
+OAuth client with its own tokens, never by passing the user's token through.
+The org's mandate ("nothing calls anything without going through validation,
+authz, and audit") requires the platform to remain in the loop regardless of
+transport.
 
 ---
 
