@@ -225,7 +225,9 @@ These are not bugs. They are the consequences of a 2015 API that prioritized min
 
 Every Ingress controller implements the same API but a different data plane, deployment model, and feature surface. The choice influences blast radius, performance, and which annotations you'll be writing for the next five years.
 
-### 3.1 ingress-nginx (the community default)
+### 3.1 ingress-nginx (the former community default, retired)
+
+> **Status:** Kubernetes SIG Network retired `kubernetes/ingress-nginx` in March 2026. After that date there are no more releases, bug fixes or security patches. Existing installs keep running, but every new CVE in the controller or its NGINX/Lua stack stays open. Plan a migration: Gateway API with a maintained implementation (section 4; `ingress2gateway` in section 7 converts Ingress objects and the common `nginx.ingress.kubernetes.io/*` annotations), or another Ingress controller. F5's NGINX Ingress Controller (`nginx/kubernetes-ingress`) is a separate, still-maintained project with different annotations, so it is not a drop-in replacement. The rest of this section describes the controller because many clusters still run it.
 
 Source: `kubernetes/ingress-nginx`. Data plane: OpenResty (NGINX + LuaJIT). Deployment: usually a `Deployment` behind a `LoadBalancer` Service (cloud) or `hostNetwork` DaemonSet (bare metal). Config generation: the controller renders an `nginx.conf` template per change and asks NGINX to reload, with Lua serving as a fast path for dynamic endpoint changes (no reload needed for backend list changes).
 
@@ -2694,7 +2696,7 @@ Fix: upgrade istiod first, then incrementally roll sidecars; never skip a minor.
 
 **Ingress was the original L7 API**, deliberately minimal: rules with host + path + backend Service, an IngressClass to select the controller. The minimalism forced every controller to invent annotations for everything else, producing a portability disaster. New features should not land here.
 
-**Ingress controllers are many.** ingress-nginx (community default, NGINX data plane), HAProxy Ingress, Traefik, Envoy-based (Contour, Emissary, Gloo, Istio Gateway), cloud-managed (AWS Load Balancer Controller, GCE Ingress, Azure AGIC). The same Ingress object means different things to each.
+**Ingress controllers are many.** ingress-nginx (the old community default, NGINX data plane, retired in March 2026), HAProxy Ingress, Traefik, Envoy-based (Contour, Emissary, Gloo, Istio Gateway), cloud-managed (AWS Load Balancer Controller, GCE Ingress, Azure AGIC). The same Ingress object means different things to each.
 
 **Gateway API replaced Ingress.** GA since 1.32, lives in `kubernetes-sigs/gateway-api`. Three roles: infra provider (GatewayClass + controller), cluster operator (Gateway with listeners + TLS), application developer (HTTPRoute / GRPCRoute / TCPRoute / TLSRoute / UDPRoute). Cross-namespace references gated by ReferenceGrant. Core filters: RequestHeaderModifier, ResponseHeaderModifier, URLRewrite, RequestRedirect, RequestMirror. Controller-specific behavior via ExtensionRef to typed CRDs. Weighted backendRefs make canary releases first-class.
 
