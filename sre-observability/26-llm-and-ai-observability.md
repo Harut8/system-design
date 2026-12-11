@@ -388,13 +388,20 @@ A single user turn = many spans. The trace reveals the agent's reasoning path.
 
 ### 9.2 The OTel GenAI semantic conventions
 
-OTel's GenAI conventions (stabilizing through 2025-2026) define attributes:
+OTel's GenAI conventions define the attributes below. As of December 2026 they are still at
+Development stability, and since semconv v1.42.0 (June 2026) they live in their own repository,
+`open-telemetry/semantic-conventions-genai`. Older instrumentations emit the earlier names
+(`gen_ai.system`, `gen_ai.usage.prompt_tokens`, `gen_ai.usage.completion_tokens`); pin the version
+you emit and map old names in the collector.
 
 ```
-gen_ai.system           = "openai" | "anthropic" | "self-hosted"
-gen_ai.request.model    = "gpt-4-turbo" | "claude-opus-4-7"
-gen_ai.usage.input_tokens
-gen_ai.usage.output_tokens
+span name                  = "{gen_ai.operation.name} {gen_ai.request.model}"   e.g. "chat claude-sonnet-5-5"
+gen_ai.operation.name      = "chat" | "invoke_agent" | "execute_tool" | "embeddings" | ...
+gen_ai.provider.name       = "openai" | "anthropic" | "aws.bedrock" | ...   (was gen_ai.system)
+gen_ai.request.model       = "claude-sonnet-5-5"
+gen_ai.response.model
+gen_ai.usage.input_tokens                                                  (was prompt_tokens)
+gen_ai.usage.output_tokens                                                 (was completion_tokens)
 gen_ai.response.id
 gen_ai.response.finish_reasons
 ```
@@ -403,12 +410,16 @@ Use these. Tools (Tempo, Honeycomb, Datadog) recognize them.
 
 ### 9.3 Tool-call tracing
 
-Each tool call is its own span:
+Each tool call is its own span, named `execute_tool {gen_ai.tool.name}`, under the
+`invoke_agent` span for the agent (and `invoke_workflow` above that, added in semconv v1.41, when
+several agents run as one workflow):
 
 ```
+gen_ai.operation.name      = "execute_tool"
 gen_ai.tool.name
-gen_ai.tool.args
-gen_ai.tool.result.summary    (truncated)
+gen_ai.tool.call.id
+gen_ai.tool.call.arguments    (opt-in: may hold user data)
+gen_ai.tool.call.result       (opt-in; truncate or summarize)
 ```
 
 Lets you debug "why did the agent call this tool with these args?"

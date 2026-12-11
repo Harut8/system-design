@@ -1258,7 +1258,7 @@ Conventions used below:
   - **Verify:** TTFT p50 is about the same for both groups. Total time scales roughly with output tokens.
 - [ ] **26.2 GenAI spans with semantic conventions** *(Level: Core)*
   - **Goal:** Apply §9.2.
-  - **Do:** Wrap the call in a span named `chat qwen2.5:0.5b` with `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`. Newer semconv uses `gen_ai.provider.name` in place of `gen_ai.system`; pin one.
+  - **Do:** Wrap the call in a span named `chat qwen2.5:0.5b` with `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`. Also set `gen_ai.provider.name` (the current name; older instrumentations emit `gen_ai.system`) and pin the semconv version.
   - **Verify:** `{ span.gen_ai.usage.output_tokens > 300 }` finds exactly the long answers.
 - [ ] **26.3 Cost per request and the growing-context trap** *(Level: Core)*
   - **Goal:** Use §4.2 and §4.4.

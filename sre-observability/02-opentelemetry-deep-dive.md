@@ -1136,7 +1136,7 @@ BAD : httpMethod, dbSystem, k8sPodName, peer_address
 | **K8s** | `k8s.cluster.name`, `k8s.namespace.name`, `k8s.pod.name`, `k8s.deployment.name`, `k8s.node.name`, `k8s.container.name` | Stable |
 | **Cloud** | `cloud.provider`, `cloud.region`, `cloud.account.id`, `cloud.availability_zone` | Stable |
 | **Service** | `service.name`, `service.namespace`, `service.instance.id`, `service.version` | Stable |
-| **GenAI** (experimental) | `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.prompt_tokens`, `gen_ai.usage.completion_tokens` | Experimental |
+| **GenAI** | `gen_ai.operation.name`, `gen_ai.provider.name` (was `gen_ai.system`), `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` (were `prompt_tokens` / `completion_tokens`) | Development; own repo (`semantic-conventions-genai`) since v1.42.0, June 2026 |
 
 The HTTP semconv stabilization in November 2023 was a big deal: many fields got renamed (`http.method` → `http.request.method`, `http.status_code` → `http.response.status_code`). Your dashboards, queries, and alert rules need to handle both during the transition. The migration window for HTTP semconv is still active in many fleets in 2026.
 

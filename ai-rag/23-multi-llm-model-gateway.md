@@ -1633,9 +1633,10 @@ from opentelemetry import trace
 tracer = trace.get_tracer("llm-gateway")
 
 async def instrumented_chat(request: ChatRequest, executor: ChainExecutor, chain: ProviderChain):
-    with tracer.start_as_current_span("gen_ai.chat") as span:
+    with tracer.start_as_current_span(f"chat {request.model}") as span:
+        span.set_attribute("gen_ai.operation.name", "chat")
         span.set_attribute("gen_ai.request.model", request.model)
-        span.set_attribute("gen_ai.system", chain.targets[0].provider)
+        span.set_attribute("gen_ai.provider.name", chain.targets[0].provider)
         span.set_attribute("tenant.id", request.tenant_id)
         try:
             response = await executor.execute(chain, request)
@@ -1651,8 +1652,11 @@ async def instrumented_chat(request: ChatRequest, executor: ChainExecutor, chain
 ```
 
 Two notes on the attribute names: `gen_ai.fallback_depth` and `tenant.id` are this gateway's own
-custom attributes, not part of the OTEL convention; and the GenAI conventions are still evolving (newer
-versions rename `gen_ai.system` to `gen_ai.provider.name`), so pin the semconv version you emit.
+custom attributes, not part of the OTEL convention; and the GenAI conventions are still at
+Development stability (older instrumentations emit `gen_ai.system` and `prompt_tokens` /
+`completion_tokens` instead of `gen_ai.provider.name` and `input_tokens` / `output_tokens`), so pin
+the semconv version you emit. With fallback, the provider that answered may not be the first
+target, so set `gen_ai.provider.name` from the response when the executor reports it.
 
 ### 9.4 Error rate per provider, and the metric that actually predicts incidents
 
