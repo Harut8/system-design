@@ -756,18 +756,18 @@ Text to analyze:
 Respond with ONLY JSON:
 {{"is_injection": true/false, "confidence": 0.0-1.0, "attack_type": "...", "explanation": "..."}}"""
 
-    def __init__(self, client, model: str = "claude-sonnet-4-20250514"):
+    def __init__(self, client, model: str = "claude-haiku-5-5"):
         self.client = client
         self.model = model
 
     async def classify(self, text: str) -> InjectionClassification:
         import json
         response = await self.client.messages.create(
-            model=self.model, max_tokens=256, temperature=0.0,
+            model=self.model, max_tokens=256, thinking={"type": "disabled"},
             messages=[{"role": "user",
                        "content": self.CLASSIFIER_PROMPT.format(text=text)}],
         )
-        result = json.loads(response.content[0].text)
+        result = json.loads(next(b.text for b in response.content if b.type == "text"))
         return InjectionClassification(
             is_injection=result["is_injection"], confidence=result["confidence"],
             attack_type=result.get("attack_type"),
@@ -1084,11 +1084,12 @@ Respond with JSON: {{"verdict": "grounded"|"suspicious", "explanation": "..."}}"
         import json
         context = "\n---\n".join(retrieved_docs[:5])
         result = await client.messages.create(
-            model="claude-sonnet-4-20250514", max_tokens=256, temperature=0.0,
+            model="claude-sonnet-5-5", max_tokens=256,
+            thinking={"type": "between_tools"},  # Sonnet 5.5: thinking off
             messages=[{"role": "user", "content": self.VERIFICATION_PROMPT.format(
                 query=query, response=response, context=context)}],
         )
-        return json.loads(result.content[0].text)
+        return json.loads(next(b.text for b in result.content if b.type == "text"))
 ```
 
 ### 5.4 Trust-level-aware retrieval
@@ -1353,18 +1354,18 @@ Query: {query}
 
 Respond with JSON: {{"intent": "...", "confidence": 0.0-1.0, "reasoning": "..."}}"""
 
-    def __init__(self, client, model: str = "claude-haiku-4-5"):
+    def __init__(self, client, model: str = "claude-haiku-5-5"):
         self.client = client
         self.model = model
 
     async def classify(self, query: str) -> tuple[QueryIntent, float]:
         import json
         response = await self.client.messages.create(
-            model=self.model, max_tokens=128, temperature=0.0,
+            model=self.model, max_tokens=128, thinking={"type": "disabled"},
             messages=[{"role": "user",
                        "content": self.CLASSIFICATION_PROMPT.format(query=query)}],
         )
-        result = json.loads(response.content[0].text)
+        result = json.loads(next(b.text for b in response.content if b.type == "text"))
         return QueryIntent[result["intent"]], result["confidence"]
 ```
 
@@ -1501,11 +1502,12 @@ Respond with JSON:
         import json
         context = "\n---\n".join(retrieved_context)
         result = await client.messages.create(
-            model="claude-sonnet-4-20250514", max_tokens=1024, temperature=0.0,
+            model="claude-sonnet-5-5", max_tokens=1024,
+            thinking={"type": "between_tools"},  # Sonnet 5.5: thinking off
             messages=[{"role": "user", "content": self.FAITHFULNESS_PROMPT.format(
                 context=context, response=response)}],
         )
-        parsed = json.loads(result.content[0].text)
+        parsed = json.loads(next(b.text for b in result.content if b.type == "text"))
         unsupported = [c["claim"] for c in parsed.get("claims", [])
                        if c["verdict"] in ("unsupported", "ambiguous")]
         return FaithfulnessResult(is_faithful=parsed["overall_faithful"],
@@ -2449,7 +2451,7 @@ class TopicRestrictionGuard:
     """
 
     def __init__(self, restricted_topics: list[str], client,
-                 model: str = "claude-haiku-4-5"):
+                 model: str = "claude-haiku-5-5"):
         self.restricted_topics = restricted_topics
         self.client = client
         self.model = model
@@ -2461,9 +2463,9 @@ class TopicRestrictionGuard:
                   f"Query: {query}\n\n"
                   f'Respond with JSON: {{"is_restricted": true/false, "topic": "..."}}')
         response = await self.client.messages.create(
-            model=self.model, max_tokens=64, temperature=0.0,
+            model=self.model, max_tokens=64, thinking={"type": "disabled"},
             messages=[{"role": "user", "content": prompt}])
-        result = json.loads(response.content[0].text)
+        result = json.loads(next(b.text for b in response.content if b.type == "text"))
         return result["is_restricted"], result.get("topic")
 
 

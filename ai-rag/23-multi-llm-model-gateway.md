@@ -761,7 +761,7 @@ routes:
       - {provider: openai, model: gpt-4o, weight: 1.0}
   fast:
     targets:
-      - {provider: anthropic, model: claude-3-5-haiku-20241022, weight: 1.0}
+      - {provider: anthropic, model: claude-haiku-5-5, weight: 1.0}
   reasoning:
     targets:
       - {provider: openai, model: o3, weight: 1.0}
@@ -1842,7 +1842,7 @@ aliases:
     concrete: {provider: openai, model: gpt-4o-2024-11-20}   # pinned snapshot, not the floating "gpt-4o"
     pin_policy: explicit_snapshot   # vs "latest" — explicit is the safer default for anything customer-facing
   fast:
-    concrete: {provider: anthropic, model: claude-3-5-haiku-20241022}
+    concrete: {provider: anthropic, model: claude-haiku-5-5}
   reasoning:
     concrete: {provider: openai, model: o3-2025-04-16}
 ```

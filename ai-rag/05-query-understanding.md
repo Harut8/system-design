@@ -131,7 +131,8 @@ four strategies on every question would cost 20,000 calls a day — 8 times more
 | `k` (in RRF) | RRF smoothing constant, not a result count | 60 | rank 1 adds 1/61, rank 3 adds 1/63 |
 | `n` | number of variants (multi-query) or hypothetical documents (HyDE) | 2 – 3 | 3 phrasings of the same question |
 | `max_sub_queries` | cap on sub-questions from decomposition | 5 (target 2 – 3) | "compare A and B" → 2 sub-queries |
-| `temperature` | LLM randomness: 0 = same output every time | 0 for rewrite; 0.3 – 0.4 for variety | multi-query uses 0.3 so variants differ |
+| `temperature` | LLM randomness: 0 = most repeatable output (OpenAI and open-weight servers; current Claude models reject it) | 0 for rewrite; 0.3 – 0.4 for variety | where it is gone, ask for distinct variants in the prompt |
+| `thinking` | whether a reasoning model thinks before answering; thinking tokens count toward `max_tokens` | off for rewrite and classification | a 150-token cap leaves no room to think |
 | `max_tokens` | cap on the LLM's output length | 150 – 500 | a rewrite needs about 200 at most |
 | `confidence` | heuristic classifier's certainty; below the threshold, ask the LLM | threshold 0.6 | score 0.6 → no LLM classifier call |
 | `complexity_score` | rule-based score from comparison words, "and", commas, extra "?" | ≥ 0.8 moderate, ≥ 2.0 complex | "compare X and Y" = 1.5 + 0.5 = 2.0 → complex |
@@ -399,14 +400,14 @@ Query: {query}
 
 
 async def classify_query_llm(
-    query: str, llm_client: Any, model: str = "claude-sonnet-4-20250514",
+    query: str, llm_client: Any, model: str = "claude-haiku-5-5",
 ) -> dict:
     """LLM-based classification.  Uses a fast model — this is routing, not generation."""
     response = await llm_client.messages.create(
-        model=model, max_tokens=256, temperature=0.0,
+        model=model, max_tokens=256, thinking={"type": "disabled"},  # short routing call: no thinking
         messages=[{"role": "user", "content": CLASSIFICATION_PROMPT.format(query=query)}],
     )
-    text = response.content[0].text.strip()
+    text = next(b.text for b in response.content if b.type == "text").strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
     return json.loads(text)
@@ -544,7 +545,7 @@ Rewritten query:"""
 async def rewrite_query(
     query: str,
     llm_client: Any,
-    model: str = "claude-sonnet-4-20250514",
+    model: str = "claude-haiku-5-5",
     domain_context: str = "",
 ) -> str:
     """Rewrite a query for better retrieval.
@@ -560,10 +561,10 @@ async def rewrite_query(
         response = await llm_client.messages.create(
             model=model,
             max_tokens=200,
-            temperature=0.0,
+            thinking={"type": "disabled"},  # short routing call: no thinking
             messages=[{"role": "user", "content": prompt}],
         )
-        rewritten = response.content[0].text.strip()
+        rewritten = next(b.text for b in response.content if b.type == "text").strip()
         
         # Safety checks
         if len(rewritten) > len(query) * 3:
@@ -744,16 +745,16 @@ Step-back:"""
 async def generate_step_back_query(
     query: str,
     llm_client: Any,
-    model: str = "claude-sonnet-4-20250514",
+    model: str = "claude-haiku-5-5",
 ) -> str:
     """Generate a step-back (more abstract) version of the query."""
     response = await llm_client.messages.create(
         model=model,
         max_tokens=150,
-        temperature=0.0,
+        thinking={"type": "disabled"},  # short routing call: no thinking
         messages=[{"role": "user", "content": STEP_BACK_PROMPT.format(query=query)}],
     )
-    return response.content[0].text.strip()
+    return next(b.text for b in response.content if b.type == "text").strip()
 ```
 
 ### 4.2 When step-back helps
@@ -885,7 +886,7 @@ class SubQuery:
 async def decompose_query(
     query: str,
     llm_client: Any,
-    model: str = "claude-sonnet-4-20250514",
+    model: str = "claude-haiku-5-5",
     max_sub_queries: int = 5,
 ) -> list[SubQuery]:
     """Decompose a complex query into independent sub-queries.
@@ -896,11 +897,11 @@ async def decompose_query(
     response = await llm_client.messages.create(
         model=model,
         max_tokens=500,
-        temperature=0.0,
+        thinking={"type": "disabled"},  # short routing call: no thinking
         messages=[{"role": "user", "content": DECOMPOSITION_PROMPT.format(query=query)}],
     )
     
-    text = response.content[0].text.strip()
+    text = next(b.text for b in response.content if b.type == "text").strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
     
@@ -1159,7 +1160,7 @@ async def generate_multi_query(
     query: str,
     llm_client: Any,
     n: int = 3,
-    model: str = "claude-sonnet-4-20250514",
+    model: str = "claude-haiku-5-5",
 ) -> list[str]:
     """Generate diverse query variants for multi-query retrieval.
     
@@ -1169,13 +1170,13 @@ async def generate_multi_query(
     response = await llm_client.messages.create(
         model=model,
         max_tokens=300,
-        temperature=0.3,   # slight temperature for diversity
+        # Diversity comes from the prompt asking for n different phrasings, not from sampling
         messages=[
             {"role": "user", "content": MULTI_QUERY_PROMPT.format(n=n, query=query)}
         ],
     )
     
-    lines = response.content[0].text.strip().split("\n")
+    lines = next(b.text for b in response.content if b.type == "text").strip().split("\n")
     variants = [line.strip().lstrip("0123456789.-) ") for line in lines if line.strip()]
     variants = [v for v in variants if len(v) > 5][:n]
     
@@ -1355,7 +1356,7 @@ Documentation paragraph:"""
 async def generate_hypothetical_document(
     query: str,
     llm_client: Any,
-    model: str = "claude-sonnet-4-20250514",
+    model: str = "claude-haiku-5-5",
     n: int = 1,
 ) -> list[str]:
     """Generate hypothetical document(s) for HyDE retrieval.
@@ -1368,17 +1369,22 @@ async def generate_hypothetical_document(
     Returns:
         List of hypothetical document texts.
     """
+    angles = ["", "Write it as a how-to.", "Write it as a troubleshooting note.",
+              "Write it as a reference definition."]
     responses = []
-    for _ in range(n):
+    for i in range(n):
+        # Current Claude models take no sampling settings, so diversity comes from the prompt:
+        # each extra document is asked for a different angle.
+        hint = angles[i % len(angles)] if n > 1 else ""
         response = await llm_client.messages.create(
             model=model,
             max_tokens=300,
-            temperature=0.4 if n > 1 else 0.0,  # temperature for diversity
+            thinking={"type": "disabled"},  # short routing call: no thinking
             messages=[
-                {"role": "user", "content": HYDE_PROMPT.format(query=query)}
+                {"role": "user", "content": HYDE_PROMPT.format(query=query) + "\n" + hint}
             ],
         )
-        responses.append(response.content[0].text.strip())
+        responses.append(next(b.text for b in response.content if b.type == "text").strip())
     
     return responses
 
@@ -1470,7 +1476,7 @@ proprietary documentation, it can be harmful — measure it per stratum before e
 
 ### 7.5 HyDE with multiple hypothetical documents
 
-Generating multiple hypothetical documents (n > 1, with temperature > 0) and averaging their
+Generating multiple hypothetical documents (n > 1, each prompted from a different angle) and averaging their
 embeddings is a variance reduction technique. Each hypothetical answer captures slightly different
 aspects of the answer space, and the average embedding is closer to the centroid of the relevant
 region.
@@ -1630,7 +1636,7 @@ Related terms:"""
 async def expand_query_llm(
     query: str,
     llm_client: Any,
-    model: str = "claude-sonnet-4-20250514",
+    model: str = "claude-haiku-5-5",
 ) -> str:
     """Expand query with LLM-generated related terms.
     
@@ -1642,11 +1648,11 @@ async def expand_query_llm(
     response = await llm_client.messages.create(
         model=model,
         max_tokens=200,
-        temperature=0.0,
+        thinking={"type": "disabled"},  # short routing call: no thinking
         messages=[{"role": "user", "content": EXPANSION_PROMPT.format(query=query)}],
     )
     
-    terms = response.content[0].text.strip().split("\n")
+    terms = next(b.text for b in response.content if b.type == "text").strip().split("\n")
     terms = [t.strip().lstrip("0123456789.-) ") for t in terms if t.strip()]
     
     # Append expansion terms to the original query
@@ -1767,7 +1773,7 @@ async def resolve_coreferences(
     query: str,
     chat_history: list[dict],
     llm_client: Any,
-    model: str = "claude-sonnet-4-20250514",
+    model: str = "claude-haiku-5-5",
 ) -> str:
     """Resolve coreferences to produce a standalone query.
     
@@ -1783,11 +1789,11 @@ async def resolve_coreferences(
     response = await llm_client.messages.create(
         model=model,
         max_tokens=200,
-        temperature=0.0,
+        thinking={"type": "disabled"},  # short routing call: no thinking
         messages=[{"role": "user", "content": prompt}],
     )
     
-    resolved = response.content[0].text.strip()
+    resolved = next(b.text for b in response.content if b.type == "text").strip()
     
     # Safety: if the resolved query is dramatically different from the original,
     # something went wrong.  Keep both.
@@ -2145,10 +2151,10 @@ Not all query understanding steps are worth caching:
 |---|---|---|
 | Coreference resolution | No | depends on chat history, which differs per conversation |
 | Classification | Yes | deterministic for the same query |
-| Rewriting | Yes | deterministic (temperature=0) |
+| Rewriting | Yes | same input gives (nearly) the same rewrite |
 | Decomposition | Yes | deterministic |
-| HyDE generation | Maybe | useful at temperature=0; at temperature>0, regenerating produces diversity |
-| Multi-query generation | Maybe | if temperature>0, regenerating is the point |
+| HyDE generation | Maybe | cache a single document; with several angles, the set is the point |
+| Multi-query generation | Maybe | cache when variants are stable; skip when fresh variants are the point |
 | Expansion (LLM) | Yes | deterministic |
 | Expansion (PRF) | No | depends on current retrieval results, which change with the corpus |
 
@@ -2245,7 +2251,7 @@ class QueryUnderstandingResult:
 class QueryUnderstandingPipeline:
     def __init__(self, llm_client: Any, embedding_model: Any,
                  cache: Optional[QueryTransformationCache] = None,
-                 model: str = "claude-sonnet-4-20250514", latency_budget_ms: float = 2000.0):
+                 model: str = "claude-haiku-5-5", latency_budget_ms: float = 2000.0):
         self._llm = llm_client
         self._emb = embedding_model
         self._cache = cache or QueryTransformationCache()
@@ -2476,9 +2482,9 @@ async def check_intent_preservation(
     Returns (preserved: bool, explanation: str).
     """
     response = await llm_client.messages.create(
-        model="claude-sonnet-4-20250514",
+        model="claude-haiku-5-5",
         max_tokens=100,
-        temperature=0.0,
+        thinking={"type": "disabled"},  # short routing call: no thinking
         messages=[{
             "role": "user",
             "content": INTENT_PRESERVATION_PROMPT.format(
@@ -2487,7 +2493,7 @@ async def check_intent_preservation(
         }],
     )
     
-    text = response.content[0].text.strip()
+    text = next(b.text for b in response.content if b.type == "text").strip()
     preserved = text.upper().startswith("YES")
     return preserved, text
 ```

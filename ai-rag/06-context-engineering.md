@@ -1111,7 +1111,6 @@ async def abstractive_compact(
     result = await llm.complete(
         prompt,
         max_tokens=target_tokens + 50,   # small buffer
-        temperature=0.0,                  # deterministic
     )
     return result.text
 ```
@@ -1308,7 +1307,7 @@ async def summarize_and_trim(
         f"{m.role}: {m.content}" for m in old_turns
     )
     prompt = HISTORY_SUMMARY_PROMPT.format(old_turns=old_text)
-    summary = await llm.complete(prompt, max_tokens=summary_budget, temperature=0.0)
+    summary = await llm.complete(prompt, max_tokens=summary_budget)
 
     summary_message = Message(
         role="system",
@@ -1897,7 +1896,7 @@ import anthropic
 client = anthropic.Anthropic()
 
 response = client.messages.create(
-    model="claude-sonnet-4-20250514",
+    model="claude-sonnet-5-5",
     max_tokens=1024,
     system=[
         {

@@ -509,7 +509,7 @@ from langchain_openai import ChatOpenAI
 model = ChatOpenAI(model="gpt-4o-mini").configurable_alternatives(
     ConfigurableField(id="llm_provider"),
     default_key="openai",
-    anthropic=ChatAnthropic(model="claude-sonnet-4-5"),
+    anthropic=ChatAnthropic(model="claude-sonnet-5-5"),
 )
 
 chain = prompt | model | StrOutputParser()
@@ -675,7 +675,7 @@ from langchain_openai import ChatOpenAI
 from langchain_anthropic import ChatAnthropic
 
 primary = ChatOpenAI(model="gpt-4o", timeout=10)
-backup = ChatAnthropic(model="claude-sonnet-4-5", timeout=10)
+backup = ChatAnthropic(model="claude-sonnet-5-5", timeout=10)
 
 resilient_model = primary.with_fallbacks([backup])
 resilient_model.invoke("...")   # tries primary; on exception, tries backup with the same input
