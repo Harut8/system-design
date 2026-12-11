@@ -1337,16 +1337,21 @@ ceiling are surprised when 429s appear despite every individual tenant reporting
 class ModelPricing:
     input_per_1k: float
     output_per_1k: float
-    cached_input_per_1k: float = 0.0   # typically 10%–50% of input_per_1k, varies by provider (§11.4)
+    cached_input_per_1k: float = 0.0   # typically 5%–50% of input_per_1k, varies by provider (§11.4)
 
 
-# ILLUSTRATIVE, DATED prices (list prices for these snapshots around late 2024).
+# ILLUSTRATIVE, DATED prices (Anthropic list prices, December 2026).
 # Do not copy them: load current prices from the vendors' pricing pages as config (§12).
+# Cache *writes* are billed above the input price (1.25x for Anthropic's 5-minute TTL, 2x for
+# 1 hour); add a cache_write_per_1k field if your traffic writes the cache often.
 PRICING: dict[str, ModelPricing] = {
-    "openai:gpt-4o": ModelPricing(input_per_1k=0.0025, output_per_1k=0.010, cached_input_per_1k=0.00125),
-    "anthropic:claude-3-5-sonnet-20241022": ModelPricing(input_per_1k=0.003, output_per_1k=0.015,
-                                                          cached_input_per_1k=0.0003),
-    # ... every (provider, model) the gateway routes to, kept current with vendor pricing pages
+    "anthropic:claude-sonnet-5-5": ModelPricing(input_per_1k=0.002, output_per_1k=0.010,
+                                                cached_input_per_1k=0.0001),
+    "anthropic:claude-haiku-5-5": ModelPricing(input_per_1k=0.0001, output_per_1k=0.0005,
+                                               cached_input_per_1k=0.00001),   # prompts <= 100K tokens
+    # ... every (provider, model) the gateway routes to, kept current with vendor pricing pages.
+    # A price can depend on the request (Haiku 5.5 costs more above 100K input tokens), so
+    # real pricing config needs tiers, not one number per model.
 }
 
 

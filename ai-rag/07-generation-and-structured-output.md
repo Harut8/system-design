@@ -128,7 +128,7 @@ are illustrative.)
 |---|---|---|---|
 | `tokens_in` | tokens sent to the model (instructions + schema + passages + question) | 2K – 100K | 9,600 |
 | `tokens_out` | tokens the model writes back | 100 – 2,000 | 500 |
-| `p_in`, `p_out` (`price_per_input_token`, `price_per_output_token`) | price per token, usually quoted per million | $3 / $15 per M (Sonnet 4) | 9,600 × $3/M = $0.0288 |
+| `p_in`, `p_out` (`price_per_input_token`, `price_per_output_token`) | price per token, usually quoted per million | $3 / $15 per M (Sonnet 4.6) | 9,600 × $3/M = $0.0288 |
 | `C_query`, `C_embed`, `C_rerank`, `C_generate` | cost of one question and of each pipeline step | $0.00003 – $0.03 | generation ≈ 93% of the total (§1.4) |
 | `C_generation`, `C_input`, `C_output`, `C_overhead` | generation cost and its parts (§15.1) | — | $0.0288 + $0.0075 + retries |
 | `C_retries`, `expected_retries`, `C_repair_tokens` | extra cost from retries: share of queries retried × cost of a retry | 1% – 10% of queries | 0.05 × $0.0413 ≈ $0.0021 |
@@ -161,7 +161,7 @@ If a section below gets too technical, read its **In plain words** box first.
 
 > **In plain words.** This is the step where the LLM reads the question plus the retrieved passages and writes the answer. The answer should come back as a small data object (text, sources, confidence), not loose prose. It is also the most expensive step of the whole pipeline.
 >
-> **Real-world example.** An 8,000-token prompt plus a 500-token answer on Claude Sonnet 4 costs about $0.03. Embedding the question and reranking 50 passages together cost about $0.002. So generation is about 93% of the cost of each question.
+> **Real-world example.** An 8,000-token prompt plus a 500-token answer on Claude Sonnet 4.6 costs about $0.03. Embedding the question and reranking 50 passages together cost about $0.002. So generation is about 93% of the cost of each question.
 
 ```
     query
@@ -1947,7 +1947,7 @@ this is usually the right choice.
 
 ## 13. Token efficiency in structured output
 
-> **In plain words.** JSON adds extra tokens: braces, quotes, and field names. Output tokens are the expensive ones (5x input on Sonnet 4). The cheapest fix is caching the fixed schema text, not making field names cryptic.
+> **In plain words.** JSON adds extra tokens: braces, quotes, and field names. Output tokens are the expensive ones (5x input on Sonnet 4.6). The cheapest fix is caching the fixed schema text, not making field names cryptic.
 >
 > **Real-world example.** In §13.2 the free-text answer is about 50 tokens and the JSON version about 120. The 70 extra output tokens cost about $0.001 per answer, which is about $1,050 a month at 1 million answers.
 
@@ -2295,7 +2295,7 @@ def run_structured_output_regression(
 
 > **In plain words.** Cost = input tokens × input price + output tokens × output price + retries. In RAG the retrieved passages are most of the input. So shortening the context usually saves more than tuning the schema.
 >
-> **Real-world example.** 100,000 questions a month, 9,600 tokens in and 500 out on Sonnet 4, 5% retried: about $3,840 a month. Caching the 1,500 fixed tokens saves about $364 (9.5%). Cutting the 8,000 context tokens in half would save more.
+> **Real-world example.** 100,000 questions a month, 9,600 tokens in and 500 out on Sonnet 4.6, 5% retried: about $3,840 a month. Caching the 1,500 fixed tokens saves about $364 (9.5%). Cutting the 8,000 context tokens in half would save more.
 
 ### 15.1 The fundamental equation
 
@@ -2312,20 +2312,23 @@ def run_structured_output_regression(
     C_retries  = expected_retries × (C_input + C_output + C_repair_tokens)
 ```
 
-### 15.2 Current pricing landscape (mid-2025, verify before using)
+### 15.2 Current pricing landscape (Anthropic list prices, December 2026, verify before using)
 
 | Model | Input ($/M tokens) | Output ($/M tokens) | Cached input ($/M) | Notes |
 |---|---|---|---|---|
-| Claude Sonnet 4 | $3 | $15 | $0.30 | Best quality/cost for structured output |
-| Claude Haiku 3.5 | $0.80 | $4 | $0.08 | Good for simpler schemas, extraction |
-| GPT-4o | $2.50 | $10 | $1.25 | Native structured outputs API |
-| GPT-4o-mini | $0.15 | $0.60 | $0.075 | Cheapest option; may struggle with complex schemas |
-| Claude Opus 4 | $15 | $75 | $1.50 | For complex reasoning; expensive for routine generation |
+| Claude Opus 5.6 | $4 | $20 | $0.20 | For complex reasoning; the current default for hard work |
+| Claude Sonnet 5.5 | $2 | $10 | $0.10 | Best quality/cost for structured output |
+| Claude Sonnet 4.6 | $3 | $15 | $0.30 | Older Sonnet still in service; the worked examples below use it |
+| Claude Haiku 5.5 | $0.10 | $0.50 | $0.01 | Prompts up to 100K tokens ($0.50 / $2.50 above); simpler schemas, extraction |
+| Claude Haiku 4.5 | $1 | $5 | $0.10 | Older Haiku still in service |
+
+OpenAI's GPT-4o and GPT-4o-mini, which earlier versions of this table listed, shut down on
+14 January 2027; check OpenAI's current model list before pricing an OpenAI route.
 
 **These prices change.** Do not design a cost model around specific numbers. Design it around
-the *structure*: input tokens are cheap relative to output tokens (3–5x), caching makes repeated
-input much cheaper (2x to 10x depending on provider), and the model tier choice is up to a
-10–20x lever.
+the *structure*: input tokens are cheap relative to output tokens (4–8x), caching makes repeated
+input much cheaper (2x to 20x depending on provider and model), and the model tier choice is up
+to a 20–40x lever.
 
 ### 15.3 Worked example
 
@@ -2390,8 +2393,8 @@ MODEL_CONFIG = {
 
 The rule: **use the cheapest model that reliably passes your validation layer.** "Reliably"
 means < 5% retry rate on your eval set. On price alone the cheap model often still wins: with
-§15.3's prompt, a Haiku 3.5 attempt costs about $0.0097 versus $0.0363 for Sonnet, so even 20%
-retries (≈ $0.0116) stay cheaper. What a high retry rate really costs is latency (every retry is
+§15.3's prompt, a Haiku 5.5 attempt costs about $0.0012 versus $0.0363 for Sonnet 4.6, so even 20%
+retries (≈ $0.0015) stay about 25x cheaper. What a high retry rate really costs is latency (every retry is
 another full round-trip) and more queries ending on the degraded path.
 
 ### 15.5 Batching
@@ -2938,7 +2941,7 @@ answer, sources, and a "verified" badge.**
      fallback = "here are the relevant policy pages" with links, never an unverified answer.
 5. LATENCY
    - Stream the answer field (TTFT ~1–1.5 s); validate citations at the end; show the badge last.
-6. COST (Sonnet 4 prices, illustrative prompt of 9,600 in / 500 out)
+6. COST (Sonnet 4.6 prices, illustrative prompt of 9,600 in / 500 out)
    - ≈ $0.036 per call → ≈ $1,815/day at 50,000; cache the ~1,500 fixed tokens (§15.3).
 7. MONITORING AND RELEASE
    - Log raw output, validation report, retries (§6.4). Regression suite gates model upgrades
@@ -2967,7 +2970,7 @@ Move offline work to batch APIs at ~50% off (§15.5). Shorten field names last.
 | Calls in self-critique with `max_refinements = 1`? | Up to 3: `2 × max_refinements + 1`. | §11.4 |
 | Latency of a 500-token answer, TTFT 1.5 s, 30 ms/token? | 1.5 + 500 × 0.03 = 16.5 s. | §10.1 |
 | 1,500-token schema at 90% cache hit rate, reads at 10% price? | ≈ 285 effective tokens (150 + 135). | §13.5 |
-| Output vs. input price on Sonnet 4? | $15 vs $3 per M tokens, 5x. | §15.2 |
+| Output vs. input price on Sonnet 4.6? | $15 vs $3 per M tokens, 5x. | §15.2 |
 | How do you get JSON from the newest Claude models, which reject a forced `tool_choice`? | `output_config.format` with a JSON Schema (`messages.parse` in Python). | §3.3 |
 | Batch API discount? | About 50%, results within 24 h. | §15.5 |
 | Why pin `claude-sonnet-5-5` instead of an alias? | A model update is a schema migration; you want to choose when it happens. | §16.4 |
@@ -3098,10 +3101,10 @@ chapter. The cost arithmetic in §15.3, the overhead analysis in §13.2, and eve
 are derivations, not measurements: every input is labeled as an assumption and every output is
 checkable with an interpreter.
 
-The pricing figures in §15.2 are current-as-of Anthropic's and OpenAI's published pricing pages
-cached mid-2025. Pricing changes; re-check before quoting a dollar figure. The *shape* of the
-argument (output tokens cost 3–5x more, caching reduces repeated input cost 2–10x, batching
-reduces cost ~50%, model tiering is a 10–20x lever) is stable; the digits are not.
+The pricing figures in §15.2 are Anthropic's published list prices as of December 2026. Pricing
+changes; re-check before quoting a dollar figure. The *shape* of the argument (output tokens cost
+several times more, caching reduces repeated input cost 2–20x, batching reduces cost ~50%, model
+tiering is a 20–40x lever) is stable; the digits are not.
 
 Deliberately **not** in this document: any absolute quality number for any schema design, any
 claim about which model produces the best structured output, and any threshold presented as

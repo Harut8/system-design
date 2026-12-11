@@ -1671,7 +1671,7 @@ Measure both. See `08` §10 for the evaluation methodology.
 
 > **In plain words.** New models can read hundreds of thousands of tokens, so why not put every document in the prompt? That works for small collections and low traffic. For large collections or many users it is slow and expensive, and the model still reads the middle poorly.
 >
-> **Real-world example.** At 1,000 questions a day, sending 200K tokens per question costs about $505/day at $2.50 per 1M input tokens. RAG with ~4,000 tokens per question costs about $10/day, 50x less.
+> **Real-world example.** At 1,000 questions a day, sending 200K tokens per question costs about $404/day at $2.00 per 1M input tokens (Claude Sonnet 5.5). RAG with ~4,000 tokens per question costs about $8/day, 50x less.
 
 The arrival of 128K, 200K, and 1M+ context windows has produced a persistent question: why not
 just stuff everything into the context and skip retrieval entirely? The answer is more nuanced
@@ -1712,21 +1712,22 @@ ceiling is 100% by construction.
 
 **Cost.** Input token pricing scales linearly with context size. The arithmetic is unforgiving:
 
-| Approach | Input tokens | Cost per query (GPT-4o pricing) | Cost per query (Claude Sonnet) |
+| Approach | Input tokens | Cost per query (Claude Sonnet 5.5, $2.00/M) | Cost per query (Claude Sonnet 4.6, $3.00/M) |
 |---|---|---|---|
-| RAG (5 chunks, 2K total) | ~4,000 | $0.01 | $0.012 |
-| Stuff 50K tokens | ~52,000 | $0.13 | $0.156 |
-| Stuff 200K tokens | ~202,000 | $0.505 | $0.606 |
-| Stuff 1M tokens | ~1,002,000 | $2.505 | $3.006 |
+| RAG (5 chunks, 2K total) | ~4,000 | $0.008 | $0.012 |
+| Stuff 50K tokens | ~52,000 | $0.104 | $0.156 |
+| Stuff 200K tokens | ~202,000 | $0.404 | $0.606 |
+| Stuff 1M tokens | ~1,002,000 | $2.004 | $3.006 |
 
-At 1,000 queries per day, the stuff-everything approach at 200K tokens costs roughly $500/day
-versus $10/day for RAG. That is a 50x cost multiplier for each query. Over a year, the difference
-is ~$180K versus ~$3.6K — not an optimization, a business constraint.
+At 1,000 queries per day, the stuff-everything approach at 200K tokens costs roughly $400/day
+versus $8/day for RAG. That is a 50x cost multiplier for each query. Over a year, the difference
+is ~$147K versus ~$2.9K — not an optimization, a business constraint.
 
-(These are illustrative prices: $2.50 and $3.00 per 1M input tokens. GPT-4o's window is 128K, and
-some providers charge a higher rate above 200K tokens, so the last two rows are per-token
-illustrations, not real quotes. Check current provider pricing; the ratio is more stable than the
-absolute numbers.)
+(Anthropic list prices, December 2026. Claude 4.6 and later models have a 1M-token window at the
+standard per-token price, so even the last row is a real quote; other providers may charge more
+above a threshold or cap the window lower. Prompt caching (§12) changes the picture when the same
+large context is reused: cached reads cost a tenth or less. Check current pricing; the ratio is
+more stable than the absolute numbers.)
 
 **Latency.** Time-to-first-token scales with input length. More context means more prefill
 computation, and prefill is the phase that scales with input length:
@@ -1921,9 +1922,11 @@ response = client.messages.create(
 # response.usage.input_tokens                 — tokens not cached
 ```
 
-Anthropic's cache has a minimum cacheable prefix length (1,024 tokens for many Sonnet/Opus
-models; higher for some others — check the docs for your model) and a default TTL of 5 minutes,
-refreshed on each hit. A longer 1-hour TTL is available at a higher cache-write price. See
+Anthropic's cache has a minimum cacheable prefix length (between 512 and 4,096 tokens depending
+on the model; check the docs for yours; a shorter prefix silently does not cache) and a default
+TTL of 5 minutes, refreshed on each hit. Writes cost 1.25x the input price for the 5-minute TTL
+and 2x for the 1-hour TTL; reads cost 0.1x on most models and 0.05x on Claude Opus 5.6 and Claude
+Sonnet 5.5. See
 `12-serving-latency-and-caching.md` for the full caching
 architecture.
 
@@ -2004,7 +2007,7 @@ The math that determines whether cache-aware design is worth the engineering:
 
     Example:
     cached_tokens  = 10,000
-    base_price     = $3 / 1M input tokens
+    base_price     = $3 / 1M input tokens (Claude Sonnet 4.6)
     cached_price   = $0.30 / 1M input tokens (90% discount)
     requests/day   = 10,000
     cache_hit_rate = 0.85
@@ -2179,18 +2182,21 @@ engineering:
 
 | Provider / Model | Input price (per 1M tokens) | Output price (per 1M tokens) | Ratio |
 |---|---|---|---|
-| GPT-4o | $2.50 | $10.00 | 1:4 |
-| Claude Sonnet 4 | $3.00 | $15.00 | 1:5 |
-| Claude Haiku 3.5 | $0.80 | $4.00 | 1:5 |
-| GPT-4o mini | $0.15 | $0.60 | 1:4 |
+| Claude Opus 5.6 | $4.00 | $20.00 | 1:5 |
+| Claude Sonnet 5.5 | $2.00 | $10.00 | 1:5 |
+| Claude Sonnet 4.6 | $3.00 | $15.00 | 1:5 |
+| Claude Haiku 5.5 (prompts up to 100K) | $0.10 | $0.50 | 1:5 |
+| Claude Haiku 4.5 | $1.00 | $5.00 | 1:5 |
 
-(Prices as of mid-2025. Check current pricing.)
+(Anthropic list prices, December 2026; Haiku 5.5 is $0.50 / $2.50 above 100K input tokens.
+Other providers use the same split, mostly between 1:4 and 1:8. Check current pricing.)
 
-The ratio means that **a token of output costs 4–5x a token of input**. Context engineering
+The ratio means that **a token of output costs several times a token of input** (5x on Claude). Context engineering
 optimizes input tokens; output engineering optimizes output tokens. A system that produces 500
 tokens of output from 10,000 tokens of input spends:
 
 ```
+    (Claude Sonnet 4.6 prices)
     Input cost:  10,000 * $3.00 / 1,000,000 = $0.030
     Output cost:    500 * $15.00 / 1,000,000 = $0.0075
     Total:                                     $0.0375
@@ -2204,7 +2210,7 @@ short. **For typical RAG, reducing context tokens by 50% reduces total cost by a
 
 A concrete table for budget conversations:
 
-| Context strategy | Input tokens | Output tokens | Cost/query (Sonnet) | Daily cost (10K queries) | Monthly cost |
+| Context strategy | Input tokens | Output tokens | Cost/query (Sonnet 4.6, $3 / $15) | Daily cost (10K queries) | Monthly cost |
 |---|---|---|---|---|---|
 | Minimal (3 chunks) | 3,500 | 300 | $0.015 | $150 | $4,500 |
 | Standard (5 chunks) | 5,000 | 400 | $0.021 | $210 | $6,300 |
@@ -2229,20 +2235,21 @@ Compaction (§7) costs an LLM call to save tokens in the generation call. When i
     ROI = generation_savings / compaction_cost
 
     Example:
-    10 chunks, 400 tokens each, compacted to 100 tokens each using Haiku 3.5
-    compaction input    = 10 * 450 (chunk + ~50 prompt) * $0.80 / 1M = $0.0036
-    compaction output   = 10 * 100                       * $4.00 / 1M = $0.0040
-    compaction_cost     = $0.0076
+    10 chunks, 400 tokens each, compacted to 100 tokens each using Haiku 5.5
+    compaction input    = 10 * 450 (chunk + ~50 prompt) * $0.10 / 1M = $0.00045
+    compaction output   = 10 * 100                       * $0.50 / 1M = $0.00050
+    compaction_cost     = $0.00095
     tokens_saved        = 10 * 300                = 3,000 tokens
-    generation_savings  = 3,000 * $3.00 / 1M      = $0.009   (Sonnet input saved)
+    generation_savings  = 3,000 * $3.00 / 1M      = $0.009   (Sonnet 4.6 input saved)
 
-    ROI = $0.009 / $0.0076 ≈ 1.2x
+    ROI = $0.009 / $0.00095 ≈ 9.5x   (≈ 6.3x when generating with Sonnet 5.5 at $2.00)
 
     Break-even: compaction pays for itself only when the input tokens it
     saves on the generation model cost more than the compaction call.
-    With Haiku 3.5 compressing for Sonnet the margin is thin (~1.2x);
-    it grows with a pricier generation model, a cheaper compaction model,
-    or when the same compacted chunk is reused across many queries.
+    The same call on Haiku 4.5 ($1 / $5) costs $0.0095 and saves less than
+    it costs (~0.95x), so the answer depends entirely on the price gap
+    between the two models. With a 20x gap, money is rarely the reason not
+    to compact; the extra call's latency and the facts it can drop are.
 ```
 
 ### 14.4 The cost of conversation history
@@ -2587,7 +2594,7 @@ bad answer should be debuggable by inspecting them.
 | **Placing instructions only at the top** | Lost-in-the-middle: model's attention to instructions degrades as context grows | Repeat critical instructions at the end of the prompt |
 | **Ignoring the metadata tax** | 26 tokens per chunk x 20 chunks = 520 tokens of non-content overhead | Budget for metadata explicitly; compact metadata format for large chunk counts |
 | **Full history in every request** | History grows without bound and eventually consumes the retrieval budget | §8's sliding window or summarization |
-| **Summarizing history with the frontier model** | Haiku costs 4x less; using the frontier model for summarization is paying frontier prices for a Haiku task | Use the cheapest model that produces adequate summaries |
+| **Summarizing history with the frontier model** | Haiku 5.5 costs a twentieth of Sonnet 5.5 per token; using the frontier model for summarization is paying frontier prices for a Haiku task | Use the cheapest model that produces adequate summaries |
 | **Relevance ordering without considering position effects** | Best-to-worst ordering puts the second-best chunk in the middle where it is most likely to be ignored | §6.2's sandwich ordering |
 | **Compacting retrieved context before compacting history** | History is usually lower-priority and higher-volume; compact the low-priority content first | §7.6's decision framework |
 | **No output reservation** | Without reserved tokens for the response, the model's answer is truncated to whatever crumbs remain after the context fills the window | Explicit `output_reservation` parameter, enforced before context assembly |
@@ -2827,8 +2834,8 @@ LLM calls). Add: measure it on your own model before relying on any published cu
 *Sections: §7.2, §7.3, §14.3*
 Extractive keeps whole original sentences: 1.5–2.5x shorter, cannot invent facts. Abstractive has a
 model rewrite the text: 3–5x shorter, but it can drop the one fact that mattered or add one that is
-not in the source. Mention the cost check: with Haiku 3.5 compressing for Sonnet, §14.3's example
-saves only ~1.2x what it costs.
+not in the source. Mention the cost check: §14.3's example pays back ~9.5x with Haiku 5.5
+compressing for Sonnet 4.6, but below 1x with Haiku 4.5; the price gap decides it.
 
 **Q: How do you manage conversation history in a long chat?**
 *Section: §8*
@@ -3071,7 +3078,7 @@ U-shaped attention curve, the position-dependent accuracy measurements, and the 
 performance degrades with more context. Anthropic's prompt caching documentation for the
 mechanism, minimum block sizes, and the TTL behavior. OpenAI's tiktoken documentation for the
 token-counting API. Provider pricing pages for the input/output price asymmetry (prices quoted
-are mid-2025; check current).
+are Anthropic list prices as of December 2026; check current).
 
 **Deliberately not in this document:** specific token counts for specific models (these change
 with each model release), specific pricing numbers (these change quarterly), or any claim that
