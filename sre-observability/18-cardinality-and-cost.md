@@ -183,7 +183,7 @@ Audit the framework defaults. Override aggressively.
 
 ### 4.3 Kubernetes label enrichment
 
-The OTel collector and Promtail enrich with k8s metadata: pod, namespace, container, node. This is usually fine — pod count is bounded by replica count. But:
+The OTel collector and Grafana Alloy enrich with k8s metadata: pod, namespace, container, node. This is usually fine — pod count is bounded by replica count. But:
 
 - `pod` cardinality grows with deploys (each deploy = N new pods); old metrics linger.
 - Job names from short-lived pods cause permanent cardinality.

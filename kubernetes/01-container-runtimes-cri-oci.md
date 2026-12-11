@@ -1815,7 +1815,7 @@ Common case: a container with the wrong image architecture exits with "exec form
 
 Container logs grow unbounded by default. Kubelet has built-in log rotation since 1.21 (`containerLogMaxSize`, `containerLogMaxFiles` in KubeletConfiguration, default 10 MB / 5 files), but it operates at the file-rename level: it renames `0.log` to `0.log.1` and asks the runtime to reopen the log file via `ReopenContainerLog` so new writes go to a fresh `0.log`. If a runtime doesn't implement `ReopenContainerLog` correctly, log rotation breaks and disks fill silently. Both containerd and CRI-O implement it; custom CRI implementations sometimes don't.
 
-For high-volume logs, you typically want a log shipper DaemonSet (Fluent Bit, Vector, Promtail) reading from `/var/log/pods/`, not relying on `kubectl logs`. The DaemonSet must handle rotation itself (most do via inotify).
+For high-volume logs, you typically want a log shipper DaemonSet (Fluent Bit, Vector, Grafana Alloy) reading from `/var/log/pods/`, not relying on `kubectl logs`. The DaemonSet must handle rotation itself (most do via inotify).
 
 ---
 

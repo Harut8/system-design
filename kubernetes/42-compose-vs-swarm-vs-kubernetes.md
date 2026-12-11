@@ -410,7 +410,7 @@ A real ecosystem:
 
 - **Prometheus operator:** automatic service discovery, ServiceMonitors, AlertManager.
 - **OpenTelemetry operator:** auto-injection of traces.
-- **Loki + Promtail or Fluentd DaemonSets:** log aggregation.
+- **Loki + Grafana Alloy, Fluent Bit or Vector DaemonSets:** log aggregation.
 - **Grafana operator:** dashboard management.
 - **kube-state-metrics, metrics-server:** built-in cluster metrics.
 - **kubectl events, kubectl top, kubectl describe:** standardized debugging.

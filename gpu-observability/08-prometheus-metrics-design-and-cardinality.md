@@ -414,7 +414,7 @@ Run 4 Prometheus instances, each takes 1/4 of the targets. Quadruples capacity a
 
 ### 10.3 Mimir from day one
 
-The unspoken option: skip the Prometheus-on-its-own scaling exercise. Run small "agent-mode" Prometheus or Grafana Agent on each cluster, remote_write everything to Mimir, do all queries against Mimir. Highest ops floor but cleanest scale story.
+The unspoken option: skip the Prometheus-on-its-own scaling exercise. Run small "agent-mode" Prometheus or Grafana Alloy on each cluster, remote_write everything to Mimir, do all queries against Mimir. Highest ops floor but cleanest scale story.
 
 ---
 

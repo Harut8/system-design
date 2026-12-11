@@ -1093,7 +1093,7 @@ The pipeline is everything after the stream selector. It is evaluated line-by-li
 | `\| logfmt` | parse `key=value` format | `\| logfmt \| level="error"` |
 | `\| regexp` | named-capture regex into labels | `\| regexp "user=(?P<user>\\w+)"` |
 | `\| pattern` | indexed pattern parser, faster than regex | `\| pattern "<_> <method> <path> <status>"` |
-| `\| unpack` | unpack a nested JSON `_entry` field (Promtail packs) | `\| unpack` |
+| `\| unpack` | unpack a nested JSON `_entry` field (Promtail's `pack` stage, also in Alloy) | `\| unpack` |
 | `\| line_format` | rewrite the displayed line | `\| line_format "{{.user}} did {{.action}}"` |
 | `\| label_format` | rename / synthesize labels | `\| label_format env=$cluster` |
 | `\| drop / keep` | reduce extracted labels | `\| keep level, status_code` |
@@ -1154,7 +1154,7 @@ The cache layer at the frontend level (typically Memcached) stores per-shard res
 |---|---|---|
 | `{job=~".+"}` | matches every stream in the cluster | always be specific in the selector |
 | Use `request_id` as a label | cardinality explosion | keep it in the line; filter via `\|=` |
-| `\| json` on every query for high-cardinality fields | extracted labels become "structured metadata" with their own cost | parse once via Promtail/Vector pipeline; index labels you actually filter on |
+| `\| json` on every query for high-cardinality fields | extracted labels become "structured metadata" with their own cost | parse once via an Alloy/Vector pipeline; index labels you actually filter on |
 | Catastrophic regex `(a+)+b` | nested quantifiers → backtracking explosion on adversarial input | use anchored, non-nested regex; prefer `\| pattern` |
 | `count_over_time({...}[24h])` for ingest budgeting | reads 24 h of chunks every minute | recording rule (Loki ruler) |
 | Live tail with no selector | all-tenant fan-out at the frontend | always `{tenant=...,namespace=...}` |

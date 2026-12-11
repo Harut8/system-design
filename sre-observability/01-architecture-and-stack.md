@@ -146,7 +146,7 @@ Each layer below has a strict job description. The diagonal observation is that 
 - **Vector** (Datadog) — multi-signal, written in Rust, richer transform DSL (VRL), heavier footprint (~50 MB).
 - **OTel Collector "agent" mode** — multi-signal, the OTel-native choice. Heaviest footprint (~80–150 MB) but uniform config across signals.
 - **node_exporter** — Prometheus's official host-stats exporter. Pull-based; not really an "agent" but lives in the same slot.
-- **Promtail** — Loki's log shipper. Being deprecated in favor of Grafana Alloy (which is OTel Collector + Prometheus + Loki client merged).
+- **Promtail** — Loki's old log shipper. End of life since March 2026; Grafana Alloy (OTel Collector + Prometheus + Loki client merged) replaces it, and also replaces Grafana Agent, which reached end of life in late 2025.
 
 **Why this layer exists at all:** because the cheapest place to drop a signal is *before it leaves the box*. A 70 % drop ratio at the agent (drop DEBUG logs, sample 1-in-10 200-OK request logs) cuts your logging bill 3× before the first byte hits the network. It's also the only place that has cheap, reliable access to host-level context (kernel cgroup IDs, NUMA topology, k8s pod metadata via the kubelet API).
 

@@ -1053,7 +1053,7 @@ For "small production on Compose" the practical tooling:
 - Compose on a host managed by Ansible/Terraform.
 - Watchtower or similar to pull updated images automatically (with caution!).
 - Caddy or Traefik as a Compose service for reverse proxy + TLS termination.
-- Loki/Promtail for log shipping; Prometheus + node-exporter for metrics.
+- Loki with Grafana Alloy for log shipping (Promtail reached end of life in March 2026); Prometheus + node-exporter for metrics.
 - Restic or borg for backups of named volumes.
 - A second host with a Compose file ready to deploy on failover (manual or via DNS swap).
 

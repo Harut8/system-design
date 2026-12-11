@@ -117,7 +117,7 @@ The Kubernetes-native source for each signal is small and finite. Memorize this 
 | Distributed traces | Instrumented app SDK (OTel) | OTLP/gRPC or OTLP/HTTP → OTel Collector | Tempo / Jaeger / Honeycomb | TraceQL / Jaeger UI |
 | Events | core/v1/Event objects (etcd-backed, 1h TTL) | kubernetes-event-exporter watches them | Loki / OTLP / Slack / PagerDuty | LogQL / etc. |
 | Audit | apiserver audit backend (log/webhook) | webhook → collector, or file → shipper | SIEM + Loki | Lucene / LogQL / SQL |
-| Profiles | `/debug/pprof/{profile,heap,goroutine,block,mutex}` on every Go component; eBPF samplers for arbitrary processes | scrape by Parca/Pyroscope/Grafana Agent | Parca DB / Pyroscope / S3 | flamegraph UI |
+| Profiles | `/debug/pprof/{profile,heap,goroutine,block,mutex}` on every Go component; eBPF samplers for arbitrary processes | scrape by Parca/Pyroscope/Grafana Alloy | Parca DB / Pyroscope / S3 | flamegraph UI |
 
 Two structural observations matter. First, **every metric is pulled, not pushed** (except OpenTelemetry's OTLP and the Prometheus Pushgateway corner case — see §18). Second, **every signal has a fan-in component** between the producer and the store: scrapers for metrics, DaemonSet shippers for logs, the OTel Collector for traces. The fan-in is where you do filtering, sampling, batching, and retries, and it is also where most production outages occur (a wedged Fluent Bit fills `/var/log/pods`; a misconfigured OTel Collector drops 100% of spans). Treat the fan-in as a tier-1 component.
 

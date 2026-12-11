@@ -150,7 +150,7 @@ JSON-encoded record: {ts, level, msg, attrs..., trace_id, span_id}
 Container runtime captures stdout → /var/log/containers/*.log
   │
   ▼  [Agent — doc 04]
-Fluent Bit / Vector / Promtail tails files
+Fluent Bit / Vector / Grafana Alloy tails files
    - parse, enrich (k8s metadata: namespace, pod, node)
    - redact PII (regex or column-based)
    - batch + compress (gzip/zstd)

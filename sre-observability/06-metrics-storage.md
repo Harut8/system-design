@@ -509,7 +509,7 @@ Thanos (originally from Improbable, now CNCF) is the lightest-touch path to HA +
 
 **Sidecar.** The default. Each Prometheus owns its own scrapes; the sidecar uploads. The Prometheus is still a SPOF for its 2h window — if the box dies, you lose up to 2h of data not yet uploaded. Run **2 Prometheus replicas** scraping the same targets, label them with `__replica__="A"` and `__replica__="B"`, and the Querier dedups at read time. This is the "HA pair" pattern.
 
-**Receive.** Push. Prometheus (or Grafana Agent, or anything that speaks `remote_write`) pushes to a Thanos Receive cluster, which writes its own TSDB blocks and uploads them. Receive is a hash ring of stateful nodes; series are sharded by `(tenant, label_set_hash) mod N`. Use Receive when:
+**Receive.** Push. Prometheus (or Grafana Alloy, or anything that speaks `remote_write`) pushes to a Thanos Receive cluster, which writes its own TSDB blocks and uploads them. Receive is a hash ring of stateful nodes; series are sharded by `(tenant, label_set_hash) mod N`. Use Receive when:
 
 - You have many small Prometheuses (e.g. one per cluster) and don't want one sidecar each.
 - You can't run Prometheus where the data is generated (some clouds, some isolated networks).
@@ -606,7 +606,7 @@ When it is not: if your *single* fleet exceeds 10M active series, you cannot Tha
 
 ## 8. Mimir
 
-Mimir (Grafana, originally a fork of Cortex) is the microservices-native, horizontally-scalable Prometheus-compatible TSDB. Where Thanos drapes over Prometheus, Mimir replaces it on the storage side; Prometheus or Grafana Agent or anything `remote_write`-compatible becomes a thin scrape-and-ship layer.
+Mimir (Grafana, originally a fork of Cortex) is the microservices-native, horizontally-scalable Prometheus-compatible TSDB. Where Thanos drapes over Prometheus, Mimir replaces it on the storage side; Prometheus or Grafana Alloy or anything `remote_write`-compatible becomes a thin scrape-and-ship layer.
 
 ```
    remote_write
