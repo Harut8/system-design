@@ -230,7 +230,7 @@ POST /v1/chat/completions
     "idempotency_key": "req-9f3a7c2e"
   },
   "provider_options": {                  // escape hatch, passed through verbatim
-    "anthropic": { "thinking": { "type": "enabled", "budget_tokens": 4000 } }
+    "anthropic": { "thinking": { "type": "adaptive" }, "output_config": { "effort": "high" } }
   }
 }
 ```
@@ -241,7 +241,7 @@ POST /v1/chat/completions
 {
   "id": "req_8f3a7c2e19d4",
   "model_requested": "tier-1-reasoning",
-  "model_served": "claude-opus-4-20250514",
+  "model_served": "claude-opus-5-6",
   "provider": "anthropic",
   "region": "us-east-1",
   "created": 1735500000,
@@ -270,7 +270,7 @@ POST /v1/chat/completions
     "total_ms": 2210
   },
   "routing": {
-    "candidates_tried": ["anthropic:claude-opus-4"],
+    "candidates_tried": ["anthropic:claude-opus-5-6"],
     "fallback_used": false
   },
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -488,7 +488,7 @@ casing beyond "filter candidates by region."
   version is a config change (`api_version: "2023-06-01"` in the provider
   config), not a code change, unless the new version changes the response
   shape enough to need new translation logic.
-* Model *identifiers* (e.g. `claude-opus-4-20250514`) are registry data, not
+* Model *identifiers* (e.g. `claude-opus-5-6`) are registry data, not
   code — see §5.
 * Adapters are versioned independently and can be canaried: a new adapter
   version can run behind a feature flag, receiving shadow traffic (§6)
@@ -530,7 +530,7 @@ is held fully in-memory on every gateway node and updated via push.
 ```sql
 CREATE TABLE model_capabilities (
     provider            TEXT NOT NULL,          -- 'openai' | 'anthropic' | 'google' | 'bedrock' | 'azure_openai' | 'self_hosted'
-    model_id            TEXT NOT NULL,           -- provider-native id, e.g. 'claude-opus-4-20250514'
+    model_id            TEXT NOT NULL,           -- provider-native id, e.g. 'claude-opus-5-6'
     display_name        TEXT NOT NULL,
     region               TEXT NOT NULL DEFAULT 'global',
     context_window_in    INTEGER NOT NULL,        -- max input tokens
@@ -627,7 +627,7 @@ lock.
 ```yaml
 # models.yaml (excerpt) — the source of truth manual registration edits
 - provider: anthropic
-  model_id: claude-opus-4-20250514
+  model_id: claude-opus-5-6
   display_name: "Claude Opus 4"
   region: global
   context_window_in: 200000
@@ -686,7 +686,7 @@ trade-off of stability over auto-migration, made visible, not silent.
 ```
                      ┌─────────────────────┐
  UnifiedRequest ────▶│ 1. Resolve model/    │  registry.resolve("tier-1-reasoning")
-                      │    equivalence class │  -> [claude-opus-4, o1, gemini-2.5-pro, ...]
+                      │    equivalence class │  -> [claude-opus-5-6, gpt-6.2-sol, gemini-2.5-pro, ...]
                       └──────────┬──────────┘
                                  ▼
                       ┌─────────────────────┐
@@ -766,9 +766,9 @@ vendor:
 
 | Equivalence class | Example members (rotates over time) | Selection criteria |
 |---|---|---|
-| `tier-1-reasoning` | `o1`, `claude-opus-4`, `gemini-2.5-pro` | Highest quality tier, used for complex multi-step reasoning, code generation |
-| `tier-2-balanced` | `gpt-4o`, `claude-sonnet-4`, `gemini-2.5-flash` | Best cost/quality trade-off, default for most product traffic |
-| `tier-3-fast-cheap` | `gpt-4o-mini`, `claude-haiku-4`, `gemini-2.5-flash-lite` | High-volume, low-complexity: classification, extraction, short chat turns |
+| `tier-1-reasoning` | `gpt-6.2-sol`, `claude-opus-5-6`, `gemini-2.5-pro` | Highest quality tier, used for complex multi-step reasoning, code generation |
+| `tier-2-balanced` | `gpt-5.6-sol`, `claude-sonnet-5-5`, `gemini-2.5-flash` | Best cost/quality trade-off, default for most product traffic |
+| `tier-3-fast-cheap` | `gpt-6-luna`, `claude-haiku-5-5`, `gemini-2.5-flash-lite` | High-volume, low-complexity: classification, extraction, short chat turns |
 | `vision-capable` | subset of the above with `supports_vision: true` | Any request with image/document content |
 | `long-context` | models with `context_window_in >= 200_000` | Large-document analysis |
 
@@ -1182,8 +1182,8 @@ HTTP 503
     "code": "all_providers_unavailable",
     "message": "No healthy provider available for equivalence class 'tier-1-reasoning' in region 'eu-west-1'.",
     "candidates_tried": [
-      { "provider": "anthropic", "model": "claude-opus-4", "error_class": "circuit_open" },
-      { "provider": "openai", "model": "o1", "error_class": "rate_limited", "retry_after_s": 12 }
+      { "provider": "anthropic", "model": "claude-opus-5-6", "error_class": "circuit_open" },
+      { "provider": "openai", "model": "gpt-6.2-sol", "error_class": "rate_limited", "retry_after_s": 12 }
     ],
     "retry_after_s": 12,
     "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -1374,8 +1374,8 @@ Deliberately **excluded** from the key: `metadata` (tenant/trace/idempotency
 fields don't affect output), `routing` hints (affect *which* model is
 chosen, but the resolved model id is already in the key), `cache` directives
 themselves. Deliberately **included**: the resolved concrete model id, so a
-cache entry from `claude-opus-4-20250514` is never served for a request that
-would have routed to `claude-opus-4-20250620` after a routing table update —
+cache entry from `claude-opus-5` is never served for a request that
+would have routed to `claude-opus-5-6` after a routing table update —
 correctness over hit rate.
 
 `temperature > 0` requests are cached anyway by default (many callers accept
@@ -1649,7 +1649,7 @@ llm_gateway.request  (root span, trace_id = caller-visible id)
 
 Every span carries `tenant`, `project`, `model_requested`, `model_served` as
 attributes, so trace queries can be scoped ("show me every slow trace for
-team-risk-analytics against claude-opus-4 in the last hour") without a
+team-risk-analytics against claude-opus-5-6 in the last hour") without a
 separate correlation step.
 
 ### Custom Metrics

@@ -301,8 +301,8 @@ support_agent = Agent(
     name="support-triage",
     pattern=ReActPattern(max_steps=8),
     model=ModelConfig(
-        primary="claude-sonnet-4-5",
-        fallback=["gpt-4.1"],
+        primary="claude-sonnet-4-6",
+        fallback=["gpt-6-luna"],
         max_cost_usd_per_run=0.50,
     ),
     system_prompt="prompts/support-triage/v3",   # reference into Prompt Registry, not inline
@@ -342,8 +342,8 @@ from platform_sdk import PlanAndExecutePattern
 research_agent = Agent(
     name="deep-research",
     pattern=PlanAndExecutePattern(
-        planner_model=ModelConfig(primary="claude-opus-4-1"),
-        executor_model=ModelConfig(primary="claude-sonnet-4-5"),
+        planner_model=ModelConfig(primary="claude-opus-5-6"),
+        executor_model=ModelConfig(primary="claude-sonnet-4-6"),
         max_replans=3,
         checkpoint_every_step=True,     # required for runs that may last hours
     ),
@@ -405,8 +405,8 @@ spec:
   pattern: react
   maxSteps: 8
   model:
-    primary: claude-sonnet-4-5
-    fallback: [gpt-4.1]
+    primary: claude-sonnet-4-6
+    fallback: [gpt-6-luna]
     maxCostUsdPerRun: 0.50
   prompt:
     ref: prompts/support-triage
@@ -872,19 +872,19 @@ The Gateway maintains a live-updated matrix used for both routing and validation
 
 | Model | Provider | Context window | Vision | Tool calling | Streaming | $/1M input tok | $/1M output tok | Typical TTFT | Region availability |
 |---|---|---|---|---|---|---|---|---|---|
-| claude-opus-4-1 | Anthropic | 200K | Yes | Yes | Yes | $15.00 | $75.00 | ~600 ms | US, EU |
-| claude-sonnet-4-5 | Anthropic | 200K | Yes | Yes | Yes | $3.00 | $15.00 | ~350 ms | US, EU |
-| claude-haiku-4-5 | Anthropic | 200K | Yes | Yes | Yes | $1.00 | $5.00 | ~200 ms | US, EU |
-| gpt-4.1 | OpenAI | 128K | Yes | Yes | Yes | $2.00 | $8.00 | ~400 ms | US |
+| claude-opus-5-6 | Anthropic | 1M | Yes | Yes | Yes | $4.00 | $20.00 | ~600 ms | US, EU |
+| claude-sonnet-4-6 | Anthropic | 1M | Yes | Yes | Yes | $3.00 | $15.00 | ~350 ms | US, EU |
+| claude-haiku-5-5 | Anthropic | 1M | Yes | Yes | Yes | $0.10 | $0.50 | ~200 ms | US, EU |
+| gpt-6-luna | OpenAI | (check) | Yes | Yes | Yes | (check) | (check) | ~400 ms | US |
 | internal-llama-ft-70b | Self-hosted vLLM | 32K | No | Yes (via prompt-templated JSON) | Yes | GPU-amortized (~$0.40 equiv) | ~$0.40 equiv | ~250 ms | US, EU (region-pinned GPU pools) |
 
-*(Illustrative figures — the matrix is refreshed from provider pricing/capability pages and internal benchmarking, not hardcoded; it drives both routing and cost estimation for the pre-flight budget check in §8.2.)*
+*(Illustrative figures; Anthropic prices are December 2026 list prices, and Haiku 5.5 costs more above 100K input tokens. gpt-6-luna is OpenAI's named replacement for gpt-6-luna, which shuts down on 14 January 2027. The matrix is refreshed from provider pricing/capability pages and internal benchmarking, not hardcoded; it drives both routing and cost estimation for the pre-flight budget check in §8.2.)*
 
 ### 13.3 Routing
 
 Three routing modes, selected by the `model` field:
 
-1. **Pinned** (`model: "claude-sonnet-4-5"`) — no routing logic, exact model used unless it's fully unavailable (then §13.6 fallback applies).
+1. **Pinned** (`model: "claude-sonnet-4-6"`) — no routing logic, exact model used unless it's fully unavailable (then §13.6 fallback applies).
 2. **Aliased** (`model: "fast-cheap"` / `"best-quality"`) — platform-curated aliases mapped to a model at Gateway config level, so a team can express intent ("I want the cheap fast tier") without hardcoding a model id that becomes stale as models are deprecated.
 3. **Auto** (`model: "auto"`, the `routing` block drives selection) — the Gateway scores eligible models (those meeting `data_residency`, capability requirements) against `max_cost_usd`, `max_latency_ms`, and `task_type` (a coarse hint: `reasoning`, `extraction`, `chat`, `code`) using a weighted scoring function, and picks the highest-scoring model with current healthy status.
 
@@ -908,11 +908,11 @@ Both are enforced with a token-bucket algorithm at the Gateway's edge, distribut
 ### 13.6 Fallback and circuit breakers
 
 ```
-Primary: claude-sonnet-4-5 (Anthropic)
+Primary: claude-sonnet-4-6 (Anthropic)
    │
    │  request fails: timeout, 5xx, or circuit open
    ▼
-Fallback 1: gpt-4.1 (OpenAI)   ── only if agent declared this as an acceptable fallback (§5.2 ModelConfig.fallback) ──
+Fallback 1: gpt-6-luna (OpenAI)   ── only if agent declared this as an acceptable fallback (§5.2 ModelConfig.fallback) ──
    │
    │  also fails
    ▼

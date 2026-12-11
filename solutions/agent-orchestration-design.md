@@ -112,7 +112,7 @@ Each worker pod: 2 vCPU, 4 GB RAM. Total compute: ~500 vCPU, 1 TB RAM at steady 
 This is the scenario the task description says is the hard case. Let's trace the token economics:
 
 ```
-Model: claude-sonnet-4-5 ($3/1M input, $15/1M output)
+Model: claude-sonnet-4-6 ($3/1M input, $15/1M output)
 System prompt:              2,000 tokens (pinned, never evicted)
 Plan:                       500 tokens (pinned)
 Working memory snapshot:    1,000 tokens (current state)
@@ -246,8 +246,8 @@ metadata:
 spec:
   # --- Model Configuration ---
   model:
-    primary: claude-sonnet-4-5
-    fallback: [claude-haiku-4-5, gpt-4.1-mini]
+    primary: claude-sonnet-4-6
+    fallback: [claude-haiku-4-5, gpt-6-luna]
     temperature: 0.3
     maxOutputTokens: 1024
 
@@ -1090,8 +1090,8 @@ Produce a summary of ~200-300 words covering all turns so far.
 Let's trace exactly how context evolves across a 20-step task, showing what the agent "sees" at each step:
 
 ```
-Model: claude-sonnet-4-5, 200K context window
-Conversation budget: ~193,000 tokens (generous; summarization is for cost, not necessity)
+Model: claude-sonnet-4-6, 1M context window
+Conversation budget: ~990,000 tokens (generous; summarization is for cost, not necessity)
 
 But we CHOOSE to summarize aggressively for cost reasons, not context limit reasons.
 Target conversation window: 8,000 tokens (configurable via maxTokens: 4000 for
@@ -1132,7 +1132,7 @@ Totals:
                         = 12,000 input tokens + 1,500 output tokens
   Grand total:          182,000 input + 8,100 output
 
-Cost (claude-sonnet-4-5 at $3/$15 per 1M tokens):
+Cost (claude-sonnet-4-6 at $3/$15 per 1M tokens):
   Input:  182,000 / 1M * $3.00  = $0.546
   Output:   8,100 / 1M * $15.00 = $0.122
   Total LLM cost:                = $0.668
@@ -2349,7 +2349,7 @@ Trace: task_id = "task_abc123"
     |
     +-- agent.step  (step=1, phase="thinking")
     |   +-- context.assembly  attrs: {pinned_tokens, wm_tokens, conv_tokens, ltm_tokens, total_tokens}
-    |   +-- llm.call  attrs: {provider: "anthropic", model: "claude-sonnet-4-5",
+    |   +-- llm.call  attrs: {provider: "anthropic", model: "claude-sonnet-4-6",
     |   |                      input_tokens: 3800, output_tokens: 300, cost_usd: 0.016,
     |   |                      latency_ms: 1200, tool_calls_returned: 2}
     |   +-- agent.step  (step=1, phase="acting")
@@ -2443,7 +2443,7 @@ POST /v1/tasks/{task_id}/replay
       }
     }
   },
-  "model_override": "claude-opus-4-1"
+  "model_override": "claude-opus-5-6"
 }
 ```
 
@@ -2702,13 +2702,13 @@ T+2s:   Gateway retries (attempt 2/3) with exponential backoff.
 T+4s:   Gateway receives 503 again.
 T+6s:   Gateway retries (attempt 3/3).
 T+8s:   Gateway receives 503. All retries exhausted for primary model.
-T+8s:   Gateway checks agent's fallback config: [claude-haiku-4-5, gpt-4.1-mini].
+T+8s:   Gateway checks agent's fallback config: [claude-haiku-4-5, gpt-6-luna].
 T+9s:   Gateway tries claude-haiku-4-5 (same provider, likely same outage).
-T+11s:  Fails. Gateway tries gpt-4.1-mini (different provider).
-T+12s:  gpt-4.1-mini responds successfully.
-T+12s:  Agent continues on step 7 with gpt-4.1-mini.
-T+12s:  Trace records: fallback_used=true, original_model=claude-sonnet-4-5,
-        actual_model=gpt-4.1-mini. Cost ledger records at gpt-4.1-mini rates.
+T+11s:  Fails. Gateway tries gpt-6-luna (different provider).
+T+12s:  gpt-6-luna responds successfully.
+T+12s:  Agent continues on step 7 with gpt-6-luna.
+T+12s:  Trace records: fallback_used=true, original_model=claude-sonnet-4-6,
+        actual_model=gpt-6-luna. Cost ledger records at gpt-6-luna rates.
 
 If ALL fallbacks fail:
 T+15s:  Gateway returns classified error: provider_error, all_fallbacks_exhausted.

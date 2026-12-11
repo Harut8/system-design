@@ -85,7 +85,7 @@ agents holding open streaming sessions for minutes at a time.
      route requests containing images only to vision-capable models).
    * **Model equivalence classes**: logical names like `tier-1-reasoning` or
      `fast-cheap-chat` that map to a ranked list of concrete models across
-     providers (e.g., `o1`, `claude-opus-4`, `gemini-2.5-pro`), so callers
+     providers (e.g., `gpt-6.2-sol`, `claude-opus-5-6`, `gemini-2.5-pro`), so callers
      depend on a capability tier, not a specific vendor's model string.
    * Geographic / data-residency affinity: some tenants must only be routed to
      providers/regions that satisfy their compliance constraints.

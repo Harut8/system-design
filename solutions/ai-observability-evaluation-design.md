@@ -303,7 +303,7 @@ OTel already solves context propagation, sampling, exporters, and has SDKs in ev
 # llm.call span attributes
 span.kind: "llm.call"
 llm.provider: "anthropic"
-llm.model: "claude-sonnet-4-5"
+llm.model: "claude-sonnet-4-6"
 llm.prompt_version_id: "pv_8f2a1c"   # resolved prompt version, if from registry
 llm.input_messages_ref: "blob://payloads/8f2a1c9d.json"   # pointer, not inline
 llm.output_ref: "blob://payloads/9c3b2e1a.json"
@@ -715,7 +715,7 @@ class PromptVersion:
     prompt_name: str              # "support-triage-classifier"
     template: str                 # Jinja2/Mustache template
     variables_schema: dict        # JSON Schema for template variables
-    model: str                    # "claude-sonnet-4-5"
+    model: str                    # "claude-sonnet-4-6"
     model_config: dict            # temperature, max_tokens, top_p, etc.
     few_shot_examples: list[dict] # bundled examples, versioned with the prompt
     created_by: str
@@ -857,7 +857,7 @@ new_version = sdk.register_prompt_version(
     name="support-triage-classifier",
     template=open("prompts/support_triage.jinja").read(),
     variables_schema={"type": "object", "properties": {"ticket_text": {"type": "string"}}},
-    model="claude-sonnet-4-5",
+    model="claude-sonnet-4-6",
     model_config={"temperature": 0.2, "max_tokens": 512},
     commit_message="Tighten classification categories per support team feedback",
 )
@@ -2142,7 +2142,7 @@ POST /v1/eval-runs
 {
   "dataset_version_id": "dv_4471",
   "prompt_version_id": "pv_8f2a1c9d3e4f5678",
-  "model": "claude-sonnet-4-5",
+  "model": "claude-sonnet-4-6",
   "metrics": ["exact_match", "faithfulness", "cost_usd", "latency_ms"],
   "judge_config_ids": ["jc_faith_v3"]
 }
