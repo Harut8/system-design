@@ -273,6 +273,37 @@ INTERVAL:
               (months vary 28-31 days) and "1 day" ≠ "24 hours" (DST).
 ```
 
+#### Measured: What the Two Timestamp Types Keep
+
+> **In plain words.** `timestamptz` keeps the moment, not the zone: "09:00 +04" comes back as "05:00 UTC" or "00:00 New York", and the +04 is gone for good. Plain `timestamp` keeps neither: it silently drops the offset you send, so the same row means a different moment depending on which time zone reads it.
+
+PostgreSQL 16, one row inserted as `'2026-12-15 09:00:00+04'` into both a `timestamptz` and a `timestamp`
+column (both 8 bytes: there is no room for a zone):
+
+| Read with | `timestamptz` | `timestamp` |
+|---|---|---|
+| `SET TimeZone = 'UTC'` | 2026-12-15 05:00:00+00 | 2026-12-15 09:00:00 (the +04 was dropped on insert) |
+| `SET TimeZone = 'America/New_York'` | 2026-12-15 00:00:00-05 | 2026-12-15 09:00:00 |
+| `SET TimeZone = 'Asia/Tokyo'` | 2026-12-15 14:00:00+09 | 2026-12-15 09:00:00 |
+| `::timestamptz` in a UTC vs a Tokyo session | — | 09:00 UTC vs 09:00 Tokyo: **9 hours apart** |
+| node-postgres 8, Node process `TZ=UTC` | 05:00Z | **09:00Z** |
+| node-postgres 8, `TZ=Asia/Yerevan` | 05:00Z | **05:00Z** (the only correct one) |
+| node-postgres 8, `TZ=America/New_York` | 05:00Z | **14:00Z** |
+
+The driver rows are the trap: node-postgres reads a `timestamp` as the **app server's** local time, so
+the same row became three different moments, 9 hours apart, depending only on where the app ran.
+`timestamptz` returned the same moment everywhere.
+
+**Rules:**
+
+- Past events (created_at, paid_at, logs): `timestamptz`. Always.
+- Avoid plain `timestamp` for real moments; its meaning depends on every reader's time zone setting.
+- If you need the user's zone later (showing "09:00 your time", invoices, audit), store it separately
+  as an IANA name: `starts_at timestamptz, time_zone text  -- 'Asia/Yerevan'`.
+- Future local-time events ("every Monday 09:00 in Yerevan", a meeting next year): store the local
+  time and the zone name, and compute the moment when needed. A precomputed UTC moment goes wrong
+  when the country changes its daylight-saving rules before the event.
+
 ### Boolean, UUID, JSON
 
 ```
