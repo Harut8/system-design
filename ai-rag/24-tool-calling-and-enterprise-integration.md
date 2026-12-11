@@ -386,7 +386,7 @@ tools = [
     }
 ]
 
-response = anthropic_client.messages.create(model="claude-sonnet-4-5", max_tokens=1024,
+response = anthropic_client.messages.create(model="claude-sonnet-5-5", max_tokens=1024,
                                              tools=tools, messages=messages)
 for block in response.content:
     if block.type == "tool_use":
@@ -419,7 +419,12 @@ toward using a tool at all:
 | Forced, specific tool | `{"type": "function", "function": {"name": "x"}}` | `{"type": "tool", "name": "x"}` | Model must call exactly this tool. |
 | No tools | `"none"` | `{"type": "none"}` (or omit `tools`) | Model must answer in text, ignoring the tool list. |
 
-Forced tool choice with a named tool is the workhorse for structured extraction dressed up as a
+The newest Claude models (Claude Opus 5.6, Claude Sonnet 5.5, Claude Fable 5.1 and later) reject
+the two forced rows with a 400. On those models use `auto`, name the tool in the prompt, set
+`"strict": true` on the tool so its arguments match the schema, and for pure extraction use
+structured outputs (`output_config.format`, `07` §3.3) instead of a fake tool.
+
+Forced tool choice with a named tool was the workhorse for structured extraction dressed up as a
 tool call — you don't actually want the model to *do* anything, you want it to fill out one schema
 reliably, and forcing eliminates the failure mode where the model answers in prose instead of
 calling the "tool." This is the standard trick for getting structured output before native

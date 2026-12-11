@@ -136,8 +136,9 @@ are illustrative.)
 | ITL (`inter_token_latency`) | time between output tokens | 20 – 40 ms | 30 ms × 500 tokens = 15 s |
 | `n_output_tokens`, `n` | number of tokens generated | 100 – 2,000 | total latency 1.5 + 500 × 0.03 = 16.5 s |
 | `max_tokens` | hard cap on output length; the answer is cut off at this point | ≥ 2 × expected output | 2,048 for a ~900-token answer |
-| `temperature` | randomness of token choice | 0 for structured output | 0.0 |
-| `top_p` | sample only from the most likely tokens whose total probability is `p` | 0.95 – 1.0 | 0.95 |
+| `temperature` | randomness of token choice (OpenAI, open-weight servers; current Claude models reject it) | 0 for structured output | 0.0 |
+| `top_p` | sample only from the most likely tokens whose total probability is `p` (same providers) | 0.95 – 1.0 | 0.95 |
+| `effort` | how much a reasoning model thinks before answering | low for extraction, higher for hard questions | `"low"` |
 | `seed` | fixes random sampling so runs can repeat (OpenAI) | any integer | 42 |
 | `MAX_RETRIES`, `max_retries` | how many extra attempts after the first | 2 | 3 attempts in total at most |
 | `failure_threshold`, `window_size`, `cooldown_seconds` | circuit breaker: trip at this failure share over the last N requests, stay tripped this long | 0.3, 100, 60 s | 30 of the last 100 failed → fallback for 60 s |
@@ -369,7 +370,7 @@ definition of "degraded" vs. "normal."
 |---|---|---|---|
 | **Prompt-only** | "Respond in JSON format" in the system prompt | All models | None — the model *usually* complies, but can emit markdown-wrapped JSON, trailing text, or invalid syntax |
 | **JSON mode** | Provider-level flag that forces syntactically valid JSON | OpenAI (`response_format: {"type": "json_object"}`), Anthropic (via tool use), Google | Valid JSON, but no schema conformance — any JSON object is accepted |
-| **Structured outputs** | Provider-level schema enforcement via constrained decoding | OpenAI (2024, `response_format: {"type": "json_schema", ...}`), Anthropic (tool use with input schemas; a strict, constrained-decoding mode was added later), Google (`response_schema`, also function calling) | Schema-conformant JSON — every response matches the declared schema (only in the strict / constrained modes) |
+| **Structured outputs** | Provider-level schema enforcement via constrained decoding | OpenAI (2024, `response_format: {"type": "json_schema", ...}`), Anthropic (`output_config.format` with a JSON Schema, plus `strict: true` on tools), Google (`response_schema`, also function calling) | Schema-conformant JSON — every response matches the declared schema (only in the strict / constrained modes) |
 
 The progression matters because each generation addresses a specific failure mode the previous one
 left open:
@@ -426,11 +427,12 @@ parsed: AnswerWithCitations = response.choices[0].message.parsed
 - There are limits on nesting depth and on the total number of properties. The numbers have
   changed over time; check the current docs.
 
-### 3.3 Anthropic structured outputs via tool use
+### 3.3 Anthropic structured outputs
 
-Anthropic's Claude models produce structured output through the tool-use mechanism. You define a
-"tool" whose input schema is your desired output schema, and the model "calls" the tool with
-schema-conformant arguments.
+Claude has native structured outputs: you pass a JSON Schema in `output_config.format`, and the
+API constrains decoding so the reply is JSON that matches it. With the Python SDK,
+`client.messages.parse()` takes a Pydantic model, builds the strict schema for you, and returns
+the validated object.
 
 ```python
 import anthropic
@@ -438,56 +440,58 @@ from pydantic import BaseModel, Field
 
 client = anthropic.Anthropic()
 
+class Citation(BaseModel):
+    chunk_id: str
+    quote: str
+
 class AnswerWithCitations(BaseModel):
     answer: str = Field(description="The answer, grounded in the provided context only.")
-    citations: list[dict] = Field(description="Source references.")
-    confidence: float = Field(ge=0.0, le=1.0)
+    citations: list[Citation] = Field(description="Source references.")
+    confidence: float = Field(description="0.0 to 1.0")
     unanswerable: bool
 
-# Define the "tool" — it won't actually be called; it's a schema declaration
-answer_tool = {
-    "name": "provide_answer",
-    "description": "Provide a structured answer to the user's question based on the retrieved context.",
-    "input_schema": AnswerWithCitations.model_json_schema(),
-}
-
-response = client.messages.create(
-    model="claude-sonnet-4-20250514",
+response = client.messages.parse(
+    model="claude-sonnet-5-5",
     max_tokens=4096,
-    tools=[answer_tool],
-    tool_choice={"type": "tool", "name": "provide_answer"},
     messages=[
         {"role": "user", "content": assembled_prompt},
     ],
+    output_format=AnswerWithCitations,
 )
 
-# Extract the structured output from the tool-use block
-for block in response.content:
-    if block.type == "tool_use":
-        parsed = AnswerWithCitations.model_validate(block.input)
-        break
+if response.stop_reason in ("refusal", "max_tokens"):
+    raise GenerationError(f"No complete answer: {response.stop_reason}")
+parsed = response.parsed_output          # an AnswerWithCitations instance
 ```
 
-The `tool_choice: {"type": "tool", "name": "provide_answer"}` forces the model to use that
-specific tool, which guarantees the response will contain a tool-use block. Plain tool use makes
-the model follow the `input_schema` very reliably, but it was not originally enforced by
-constrained decoding, so a missing field or wrong type was rare but possible. Anthropic later added
-a strict structured-outputs mode that does enforce the schema; check the current docs. Either way,
-keep the `model_validate` step below.
+On a raw `messages.create()` call the same thing is
+`output_config={"format": {"type": "json_schema", "schema": ANSWER_SCHEMA}}`, where
+`ANSWER_SCHEMA` follows the same rules as OpenAI's strict mode (§3.2): every field `required`,
+`additionalProperties: false` on every object. The reply is then one text block holding the JSON.
+Two checks stay in your code even with constrained decoding: the stop reason (a `refusal` or a
+`max_tokens` cut-off can still leave you without a complete object) and the semantic checks in §6.
+
+**The older pattern: a forced tool call.** Before native structured outputs, the usual trick was
+to declare a "tool" whose `input_schema` is the answer schema and force it with
+`tool_choice={"type": "tool", "name": "provide_answer"}`. You will still see it in older code and
+frameworks. Two things changed: tool use can now be made schema-exact with `"strict": true` on the
+tool definition, and the newest Claude models (Claude Opus 5.6, Claude Sonnet 5.5, Claude Fable
+5.1 and later) reject a forced `tool_choice` of `any` or `tool` with a 400. For "give me JSON in
+this shape", use `output_config.format`; keep tools for actions the model chooses to take.
 
 ### 3.4 The provider comparison table
 
-| Feature | OpenAI structured outputs | Anthropic tool use | Google Gemini |
+| Feature | OpenAI structured outputs | Anthropic structured outputs | Google Gemini |
 |---|---|---|---|
-| Schema enforcement | Constrained decoding | Tool schema (strongly followed); constrained decoding in strict mode | `response_schema` / function calling with schema |
-| Schema language | JSON Schema (subset) | JSON Schema (via tool `input_schema`) | OpenAPI-style schema |
-| Streaming | Yes, partial JSON | Yes, partial tool input | Yes |
-| Refusal handling | `response.choices[0].message.refusal` field | Stop reason `end_turn` without tool use block | Finish reason check |
+| Schema enforcement | Constrained decoding | Constrained decoding (`output_config.format`, or `strict: true` on a tool) | `response_schema` / function calling with schema |
+| Schema language | JSON Schema (subset) | JSON Schema (subset) | OpenAPI-style schema |
+| Streaming | Yes, partial JSON | Yes, partial JSON text | Yes |
+| Refusal handling | `response.choices[0].message.refusal` field | `stop_reason == "refusal"` | Finish reason check |
 | Recursive schemas | Yes (via `$ref`) | Yes | Limited |
 | Union types | `anyOf` supported | `anyOf` supported | Limited |
-| Schema size / depth limits | Documented limits (check current docs) | Documented limits in strict mode (check docs) | Documented limits (check docs) |
+| Schema size / depth limits | Documented limits (check current docs) | Documented limits (check docs) | Documented limits (check docs) |
 | Caching interaction | Cached prefix includes schema | System prompt caching applies | Context caching applies |
-| Token overhead | Schema tokens counted in system prompt | Tool definition tokens counted in input | Schema tokens in input |
+| Token overhead | Schema tokens counted in system prompt | Schema tokens counted in input | Schema tokens in input |
 
 ### 3.5 When JSON mode is sufficient (and when it is not)
 
@@ -1051,14 +1055,12 @@ retry prompt.
 
 ```python
 import anthropic
-from pydantic import ValidationError
 
 MAX_RETRIES = 2
 
 async def generate_with_validation(
     client: anthropic.AsyncAnthropic,
     messages: list[dict],
-    tools: list[dict],
     response_model: type[BaseModel],
     retrieved_chunks: list[RetrievedChunk],
     query: str,
@@ -1070,50 +1072,20 @@ async def generate_with_validation(
     current_messages = list(messages)
 
     while retries <= MAX_RETRIES:
-        response = await client.messages.create(
-            model="claude-sonnet-4-20250514",
+        response = await client.messages.parse(
+            model="claude-sonnet-5-5",
             max_tokens=4096,
-            tools=tools,
-            tool_choice={"type": "tool", "name": "provide_answer"},
+            output_format=response_model,
             messages=current_messages,
         )
 
-        # Extract tool use block
-        tool_block = next(
-            (b for b in response.content if b.type == "tool_use"), None
-        )
-        if tool_block is None:
-            # Model refused to use the tool — check stop reason
-            if response.stop_reason == "end_turn":
-                retries += 1
-                current_messages.append({"role": "assistant", "content": response.content})
-                current_messages.append({
-                    "role": "user",
-                    "content": "You must use the provide_answer tool. Do not respond with text.",
-                })
-                continue
-            raise GenerationError(f"Unexpected stop reason: {response.stop_reason}")
-
-        # Structural validation
-        try:
-            parsed = response_model.model_validate(tool_block.input)
-        except ValidationError as e:
-            retries += 1
-            if retries > MAX_RETRIES:
-                raise GenerationError(f"Structural validation failed after {MAX_RETRIES} retries: {e}")
-            # Output repair: send the error back as a tool_result for the tool_use block
-            # (the API rejects a tool_use turn that is not followed by its tool_result)
-            current_messages.append({"role": "assistant", "content": response.content})
-            current_messages.append({
-                "role": "user",
-                "content": [{
-                    "type": "tool_result",
-                    "tool_use_id": tool_block.id,
-                    "is_error": True,
-                    "content": f"Your response had validation errors:\n{e}\n\nPlease fix these issues.",
-                }],
-            })
-            continue
+        # Constrained decoding makes the JSON match the schema, so the structural failures left
+        # are the ones the stop reason reports.
+        if response.stop_reason == "refusal":
+            raise GenerationError("Model declined the request.")
+        if response.stop_reason == "max_tokens":
+            raise GenerationError("Output cut off at max_tokens; raise the cap, do not retry as is.")
+        parsed = response.parsed_output
 
         # Semantic validation
         try:
@@ -1125,19 +1097,15 @@ async def generate_with_validation(
             retries += 1
             if retries > MAX_RETRIES:
                 raise GenerationError(f"Semantic validation failed after {MAX_RETRIES} retries: {e}")
+            # Output repair: show the model its own answer and what was wrong with it
             current_messages.append({"role": "assistant", "content": response.content})
             current_messages.append({
                 "role": "user",
-                "content": [{
-                    "type": "tool_result",
-                    "tool_use_id": tool_block.id,
-                    "is_error": True,
-                    "content": (
-                        f"Your response failed semantic validation:\n{e}\n\n"
-                        "Please correct the response. Ensure all citations reference chunks "
-                        "from the provided context and all quotes are verbatim."
-                    ),
-                }],
+                "content": (
+                    f"Your response failed semantic validation:\n{e}\n\n"
+                    "Please correct the response. Ensure all citations reference chunks "
+                    "from the provided context and all quotes are verbatim."
+                ),
             })
 
     raise GenerationError("Exhausted all retries.")
@@ -1246,17 +1214,18 @@ This is why fallback schemas and circuit breakers exist: they bound the cost of 
 
 ## 8. Determinism and reproducibility
 
-> **In plain words.** Temperature controls how random the model's word choices are. For structured answers use 0: the most likely choice every time. Log the prompt, the exact model version, and the settings so you can replay a bad answer later.
+> **In plain words.** Sampling settings control how random the model's word choices are. Older APIs let you set `temperature` to 0 for the most likely choice every time; current Claude models no longer take sampling settings, so repeatability comes from the schema, the prompt and the pinned model, not from a knob. Log the prompt, the exact model ID and the settings so you can replay a bad answer later.
 >
-> **Real-world example.** A user reports a wrong answer with confidence 0.9. You replay the logged prompt against the pinned model `claude-sonnet-4-20250514` at temperature 0. You usually get the same answer back and can see why. Providers don't promise bit-for-bit identical output, though.
+> **Real-world example.** A user reports a wrong answer with confidence 0.9. You replay the logged prompt against the pinned model `claude-sonnet-5-5` with the same effort level. You usually get the same answer back and can see why. Providers don't promise bit-for-bit identical output, though.
 
-### 8.1 The three knobs that affect generation variability
+### 8.1 The knobs that affect generation variability
 
-| Parameter | Effect | When to use |
+| Parameter | Effect | Where it still applies |
 |---|---|---|
-| **Temperature** | Scales logits before softmax. `temp=0` → greedy (argmax). `temp=1` → model's native distribution. `temp>1` → flatter (more random). | `temp=0` for structured output, factual QA, extraction. `temp=0.3–0.7` for conversational answers. `temp>0.7` almost never in RAG. |
-| **Top-p (nucleus)** | Samples from the smallest set of tokens whose cumulative probability exceeds p. `top_p=1` → no filtering. | `top_p=0.95` is a reasonable default that clips the extreme tail without affecting common outputs. |
-| **Seed** | Deterministic sampling on the server (OpenAI). With the same seed, prompt, and model, output is reproducible. | Evals, regression tests, debugging. Not a substitute for `temp=0` — it makes *sampling* deterministic, but at `temp>0` different seeds produce different output. |
+| **Temperature** | Scales logits before softmax. `temp=0` → greedy (argmax). `temp=1` → model's native distribution. `temp>1` → flatter (more random). | OpenAI and Gemini chat models and most open-weight servers (vLLM, SGLang). Current Claude models reject non-default values, and Anthropic API version `2026-10-21` removed `temperature`, `top_p` and `top_k` for every model. |
+| **Top-p (nucleus)** | Samples from the smallest set of tokens whose cumulative probability exceeds p. `top_p=1` → no filtering. | Same as temperature. |
+| **Seed** | Deterministic sampling on the server (OpenAI, vLLM). With the same seed, prompt, and model, output is reproducible on the same hardware. | Evals, regression tests, debugging, where the provider supports it. |
+| **Reasoning effort** | How much the model thinks before answering (`output_config.effort` on Claude, `reasoning_effort` on OpenAI). More thinking changes the answer as much as sampling does. | Every current reasoning model. Log it and pin it per route. |
 
 ### 8.2 When determinism matters
 
@@ -1265,8 +1234,10 @@ user reports a bad answer and you need to reproduce it, you need the same output
 input. This requires:
 
 1. Same prompt (log it — `10` §4).
-2. Same model version (pin the dated snapshot, e.g. "claude-sonnet-4-20250514", not an alias).
-3. Same temperature (log it).
+2. Same model version (pin the exact model ID, e.g. `claude-sonnet-5-5`, which does not move,
+   not an alias such as a `-latest` name that a provider repoints).
+3. Same generation settings: effort level, thinking mode and, where the provider still takes
+   them, temperature and top_p (log them).
 4. Same seed (if supported; log it).
 5. Same provider endpoint (a model deployed to different regions can produce different results due
    to hardware variance in floating-point operations).
@@ -1285,22 +1256,27 @@ of the same correct answer are both acceptable. What you need is:
 - A way to measure quality variance across runs (§14, `08` §13).
 - A way to detect regressions when the model or prompt changes (`08` §14).
 
-All three are served by evaluation infrastructure, not by pinning temperature to zero on every
+All three are served by evaluation infrastructure, not by pinning a sampling setting on every
 production request.
 
-### 8.4 Temperature and structured output
+### 8.4 Variability and structured output
 
-For structured output specifically, `temperature=0` is almost always correct. The reasoning:
+For structured output, variation in the values is a bug, not a feature: if two runs of the same
+query produce different confidence scores, the score is not measuring anything. How you keep it
+down depends on the provider:
 
-1. Structural tokens (`{`, `"field":`, `,`) are deterministic at any temperature — constrained
-   decoding forces them.
-2. Value tokens (`"The answer is..."`, `0.85`) benefit from `temp=0` because the model's highest-
-   probability completion is usually the most faithful to the context.
-3. Creative variation in a structured response is a bug, not a feature — if two runs of the same
-   query produce different confidence scores, the score is not measuring anything.
+1. Structural tokens (`{`, `"field":`, `,`) are fixed by constrained decoding whatever the
+   sampling settings are.
+2. Where the provider still takes `temperature`, set it to 0 for extraction and structured
+   answers: the highest-probability value is usually the most faithful to the context.
+3. On models without sampling settings (current Claude models), make the values well defined
+   instead: enums rather than free text, a confidence rubric in the prompt ("0.9 means every
+   claim is quoted"), and the same effort level on every run. Then measure run-to-run variance
+   on your golden set (§14) rather than assuming it is zero.
 
-The exception: if you want diverse candidate answers for a generate-then-select pattern (§11.2),
-you need `temp>0` on the generation step and `temp=0` on the selection step.
+When you want diverse candidates for a generate-then-select pattern (§11.2), don't rely on
+randomness. Ask for the candidates explicitly ("give three different answers that each lean on a
+different passage") or vary the prompt per call, then select with a deterministic check.
 
 ### 8.5 Caching and determinism
 
@@ -1573,30 +1549,22 @@ class PartialJSONParser:
 Both OpenAI and Anthropic support streaming structured output:
 
 ```python
-# Anthropic streaming with tool use
+# Anthropic streaming with structured outputs
 import anthropic
 
 client = anthropic.Anthropic()
 
 with client.messages.stream(
-    model="claude-sonnet-4-20250514",
+    model="claude-sonnet-5-5",
     max_tokens=4096,
-    tools=[answer_tool],
-    tool_choice={"type": "tool", "name": "provide_answer"},
+    output_config={"format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},  # §3.3
     messages=messages,
 ) as stream:
-    for event in stream:
-        if event.type == "content_block_delta":
-            if hasattr(event.delta, "partial_json"):
-                # event.delta.partial_json contains the incremental JSON text
-                partial = event.delta.partial_json
-                # Feed to partial parser or accumulate for final parse
-                handle_partial_json(partial)
-        elif event.type == "content_block_stop":
-            # Tool use block is complete; parse the full input
-            pass
+    for text in stream.text_stream:
+        # Each chunk is the next slice of the JSON text
+        handle_partial_json(text)   # feed to a partial parser or accumulate
 
-    # After stream completes, get the final message
+    # After the stream completes, parse the whole object once
     final_message = stream.get_final_message()
 ```
 
@@ -1681,7 +1649,7 @@ The most common multi-step pattern separates reasoning from output:
     │ Step 1: Chain-of-thought              │
     │ input: context + query                │
     │ output: free-text reasoning           │
-    │ temp: 0.0                             │
+    │ model: the stronger one               │
     │ schema: none (or minimal)             │
     └────────────┬──────────────────────────┘
                  │ reasoning text
@@ -1690,7 +1658,7 @@ The most common multi-step pattern separates reasoning from output:
     │ Step 2: Structured extraction         │
     │ input: reasoning + query              │
     │ output: validated schema              │
-    │ temp: 0.0                             │
+    │ model: a cheaper one (§15.4)          │
     │ schema: full AnswerWithCitations      │
     └───────────────────────────────────────┘
 ```
@@ -1705,7 +1673,7 @@ async def think_then_extract(
 
     # Step 1: Think
     thinking_response = await client.messages.create(
-        model="claude-sonnet-4-20250514",
+        model="claude-sonnet-5-5",
         max_tokens=2048,
         messages=[{
             "role": "user",
@@ -1717,29 +1685,25 @@ async def think_then_extract(
                 "Note any gaps in the evidence."
             ),
         }],
-        temperature=0.0,
     )
-    reasoning = thinking_response.content[0].text
+    reasoning = next(b.text for b in thinking_response.content if b.type == "text")
 
     # Step 2: Extract
-    extraction_response = await client.messages.create(
-        model="claude-sonnet-4-20250514",
+    extraction_response = await client.messages.parse(
+        model="claude-haiku-5-5",   # extraction is the easy half (§15.4)
         max_tokens=4096,
-        tools=[answer_tool],
-        tool_choice={"type": "tool", "name": "provide_answer"},
+        output_format=AnswerWithCitations,
         messages=[{
             "role": "user",
             "content": (
                 f"Based on this analysis:\n{reasoning}\n\n"
                 f"Original question: {query}\n\n"
-                "Now provide your structured answer using the provide_answer tool."
+                "Now provide your structured answer."
             ),
         }],
-        temperature=0.0,
     )
 
-    tool_block = next(b for b in extraction_response.content if b.type == "tool_use")
-    return AnswerWithCitations.model_validate(tool_block.input)
+    return extraction_response.parsed_output
 ```
 
 The cost is two generation calls — roughly 2x the token cost. The benefit is measurably better
@@ -1747,38 +1711,34 @@ quality on complex queries, because the reasoning step gives the model space to 
 the evidence before committing to a structured answer. `08` §10 describes how to measure whether
 this tradeoff pays.
 
-### 11.3 Extended thinking (native chain-of-thought)
+### 11.3 Thinking (native chain-of-thought)
 
-Several providers now support extended thinking as a native model feature, where the model reasons
-internally before producing output. This is functionally the think-then-extract pattern implemented
-inside a single API call:
+Current reasoning models think internally before they answer. This is functionally the
+think-then-extract pattern implemented inside a single API call. On current Claude models
+thinking is adaptive: the model decides how much to think, and you steer depth and spend with
+`output_config.effort` (`low`, `medium`, `high`, `xhigh`, `max`) rather than a fixed
+`budget_tokens`, which these models reject.
 
 ```python
-# Anthropic extended thinking
-response = await client.messages.create(
-    model="claude-sonnet-4-20250514",
+# Anthropic adaptive thinking + structured output in one call
+response = await client.messages.parse(
+    model="claude-sonnet-5-5",
     max_tokens=16384,
-    thinking={
-        "type": "enabled",
-        "budget_tokens": 8192,  # tokens allocated for internal reasoning
-    },
-    tools=[answer_tool],
-    # Forcing a specific tool is not allowed together with extended thinking; use "auto",
-    # tell the model to call provide_answer, and check below that it did.
-    tool_choice={"type": "auto"},
+    thinking={"type": "adaptive", "display": "summarized"},
+    output_config={"effort": "medium"},
+    output_format=AnswerWithCitations,
     messages=[{
         "role": "user",
         "content": assembled_prompt,
     }],
 )
 
-# The response contains thinking blocks (not visible to the user) and tool use
+# The response holds thinking blocks (a summary, never the raw reasoning) and the answer
 for block in response.content:
     if block.type == "thinking":
-        # Internal reasoning — log for debugging, do not surface
+        # Internal reasoning summary: log for debugging, do not surface
         logger.debug("Model reasoning", thinking=block.thinking)
-    elif block.type == "tool_use":
-        parsed = AnswerWithCitations.model_validate(block.input)
+parsed = response.parsed_output
 ```
 
 The advantage over the manual two-step: one API call, one round-trip, and the model's reasoning
@@ -1802,7 +1762,7 @@ async def generate_with_self_critique(
     for i in range(max_refinements):
         # Self-critique step
         critique_response = await client.messages.create(
-            model="claude-sonnet-4-20250514",
+            model="claude-sonnet-5-5",
             max_tokens=1024,
             messages=[{
                 "role": "user",
@@ -1819,10 +1779,9 @@ async def generate_with_self_critique(
                     "Otherwise, describe the specific issues."
                 ),
             }],
-            temperature=0.0,
         )
 
-        critique = critique_response.content[0].text
+        critique = next(b.text for b in critique_response.content if b.type == "text")
         if "APPROVED" in critique.upper():
             break
 
@@ -1906,7 +1865,7 @@ class ResearchAnswer(BaseModel):
 
 # Generate structured output with automatic retries
 response = client.chat.completions.create(
-    model="claude-sonnet-4-20250514",
+    model="claude-sonnet-5-5",
     max_tokens=4096,
     max_retries=2,  # Instructor handles retry logic
     messages=[
@@ -2095,12 +2054,12 @@ The schema definition is identical across requests. With prompt caching (`12`), 
 are processed once and reused:
 
 ```python
-# Anthropic prompt caching: mark the system prompt (including tool definitions)
-# as cacheable. The schema tokens are paid at full price on the first request
-# and at ~10% on subsequent requests within the cache window.
+# Anthropic prompt caching: mark the system prompt as cacheable. The schema, the
+# system prompt and any tool definitions in front of the breakpoint are paid at full
+# price on the first request and at ~10% on later requests within the cache window.
 
-response = client.messages.create(
-    model="claude-sonnet-4-20250514",
+response = client.messages.parse(
+    model="claude-sonnet-5-5",
     max_tokens=4096,
     system=[
         {
@@ -2109,8 +2068,7 @@ response = client.messages.create(
             "cache_control": {"type": "ephemeral"},
         }
     ],
-    tools=[answer_tool],  # schema definition — cached as part of the system turn
-    tool_choice={"type": "tool", "name": "provide_answer"},
+    output_format=AnswerWithCitations,   # keep the schema identical between requests
     messages=messages,
 )
 ```
@@ -2304,7 +2262,7 @@ runs the same inputs against the new model and compares output quality:
 
 ```python
 def run_structured_output_regression(
-    model_a: str,  # e.g., "claude-sonnet-4-20250514"
+    model_a: str,  # e.g., "claude-sonnet-5-5"
     model_b: str,  # e.g., a newer dated snapshot of the same model
     test_cases: list[dict],
     schema: type[BaseModel],
@@ -2408,24 +2366,24 @@ different models for different steps:
 ```python
 MODEL_CONFIG = {
     "reasoning": {
-        "model": "claude-sonnet-4-20250514",      # Quality matters for reasoning
+        "model": "claude-sonnet-5-5",   # Quality matters for reasoning
         "max_tokens": 4096,
-        "temperature": 0.0,
+        "effort": "high",
     },
     "extraction": {
-        "model": "claude-3-5-haiku-20241022",     # Structured extraction is simpler
+        "model": "claude-haiku-5-5",    # Structured extraction is simpler
         "max_tokens": 2048,
-        "temperature": 0.0,
+        "effort": "low",
     },
     "classification": {
-        "model": "claude-3-5-haiku-20241022",     # Enum classification is cheap
+        "model": "claude-haiku-5-5",    # Enum classification is cheap
         "max_tokens": 256,
-        "temperature": 0.0,
+        "effort": "low",
     },
     "self_critique": {
-        "model": "claude-sonnet-4-20250514",      # Critique needs quality
+        "model": "claude-sonnet-5-5",   # Critique needs quality
         "max_tokens": 1024,
-        "temperature": 0.0,
+        "effort": "medium",
     },
 }
 ```
@@ -2453,10 +2411,9 @@ batch = client.messages.batches.create(
         {
             "custom_id": f"query_{i}",
             "params": {
-                "model": "claude-sonnet-4-20250514",
+                "model": "claude-sonnet-5-5",
                 "max_tokens": 4096,
-                "tools": [answer_tool],
-                "tool_choice": {"type": "tool", "name": "provide_answer"},
+                "output_config": {"format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
                 "messages": [{"role": "user", "content": prompt}],
             },
         }
@@ -2562,7 +2519,7 @@ output equivalent of a database migration: the producer changed and the consumer
 **Detection:** the regression suite in §14.6.
 
 **Mitigation:**
-- Pin model versions in production (a dated snapshot like `claude-sonnet-4-20250514`, not an alias).
+- Pin model versions in production (an exact ID like `claude-sonnet-5-5`, not a `-latest` alias).
 - Run the regression suite before promoting a new model version.
 - Monitor validation pass rates in production; alert on >2% change.
 - Maintain a model-version changelog that tracks output behavior, not just model capabilities.
@@ -2698,10 +2655,11 @@ effective input tokens per response at a 90% hit rate (§13.5). Do the cheap opt
 "Paris is the capital of France." are both correct. Use semantic similarity or LLM-judge
 evaluation (`08` §10, §11), not string equality.
 
-**Using temperature > 0 for structured output.** Temperature injects randomness into value tokens
-(the answer text, confidence scores), not into structural tokens (which are constrained). The
-result is noise, not creativity. Use `temp=0` for structured output and inject diversity at a
-higher level if needed (§8.4).
+**Leaving value variance unmanaged in structured output.** Randomness lands in value tokens
+(the answer text, confidence scores), not in structural tokens (which are constrained). The
+result is noise, not creativity. Where the provider takes `temperature`, use 0; where it doesn't,
+pin the effort level and make the values well defined. Ask for diversity explicitly if you need
+it (§8.4).
 
 ---
 
@@ -2726,9 +2684,10 @@ higher level if needed (§8.4).
    produces better results than re-prompting from scratch, because the model sees what went wrong
    (§7.3).
 
-6. **Use `temperature=0` for structured output.** The value tokens benefit from greedy decoding;
-   the structural tokens are constrained anyway. Temperature adds noise to confidence scores
-   and citation selection — variance you do not want (§8.4).
+6. **Keep structured values repeatable.** Use `temperature=0` where the provider still takes it;
+   on current Claude models, which don't, pin the effort level and define the values tightly
+   (enums, a confidence rubric). Noise in confidence scores and citation selection is variance
+   you do not want (§8.4).
 
 7. **Citations are a system design problem, not a prompt engineering problem.** Design them into
    the schema, verify them programmatically, and measure citation density as a quality signal
@@ -2942,8 +2901,10 @@ One retry doubles the cost of that query; two triple it.
 
 **Q: What temperature do you use for structured output, and why?**
 *Section: §8.4*
-0. Structural tokens are forced anyway; value tokens (answer text, confidence) should be the most
-likely, most faithful choice. Use `temp > 0` only when you want several candidates to choose from.
+0 where the provider takes it: structural tokens are forced anyway, and value tokens (answer text,
+confidence) should be the most likely, most faithful choice. Current Claude models take no
+sampling settings, so there you pin the effort level and make the values well defined instead.
+Ask for several candidates explicitly when you want a choice.
 
 **Q: How do you make citations trustworthy?**
 *Section: §9*
@@ -2968,7 +2929,7 @@ answer, sources, and a "verified" badge.**
    - Pydantic schema: answer, citations[{chunk_id, verbatim_quote, doc_title}], confidence,
      unanswerable, schema_version. One source of truth for tool schema, API docs, validation (§16.3).
 2. ENFORCEMENT
-   - Provider structured outputs / strict tool use; temperature 0; pinned dated model snapshot.
+   - Provider structured outputs / strict tool use; temperature 0 where supported, pinned effort; pinned model ID.
 3. VALIDATION
    - Stop reason check (truncation) → Pydantic → semantic: chunk IDs exist, quotes verbatim,
      no refusal text with unanswerable = false. "Verified" badge only if every citation passes.
@@ -3007,9 +2968,9 @@ Move offline work to batch APIs at ~50% off (§15.5). Shorten field names last.
 | Latency of a 500-token answer, TTFT 1.5 s, 30 ms/token? | 1.5 + 500 × 0.03 = 16.5 s. | §10.1 |
 | 1,500-token schema at 90% cache hit rate, reads at 10% price? | ≈ 285 effective tokens (150 + 135). | §13.5 |
 | Output vs. input price on Sonnet 4? | $15 vs $3 per M tokens, 5x. | §15.2 |
-| Can you force a specific tool with extended thinking on Anthropic? | No; use `auto` and check the model called it. | §11.3 |
+| How do you get JSON from the newest Claude models, which reject a forced `tool_choice`? | `output_config.format` with a JSON Schema (`messages.parse` in Python). | §3.3 |
 | Batch API discount? | About 50%, results within 24 h. | §15.5 |
-| Why pin `claude-sonnet-4-20250514` instead of an alias? | A model update is a schema migration; you want to choose when it happens. | §16.4 |
+| Why pin `claude-sonnet-5-5` instead of an alias? | A model update is a schema migration; you want to choose when it happens. | §16.4 |
 
 ### 20.4 Debugging prompts
 
@@ -3130,8 +3091,8 @@ the old name.
 ## Rung ledger
 
 This document is **rung 3 — studied** (README §6). Its mechanisms — why constrained decoding
-eliminates structural retries, why citation verification catches hallucination, why temperature=0
-is correct for structured output, why the retry cost multiplier bounds at `(1 + retry_rate ×
+eliminates structural retries, why citation verification catches hallucination, why structured
+values need a fixed setup to be repeatable, why the retry cost multiplier bounds at `(1 + retry_rate ×
 retries_per_failure)` — are derivable from the definitions and verifiable from the code in this
 chapter. The cost arithmetic in §15.3, the overhead analysis in §13.2, and every formula in §1.4
 are derivations, not measurements: every input is labeled as an assumption and every output is
