@@ -143,7 +143,7 @@ Numbers are illustrative but computed from this appendix's formulas.
 | `maxReplicaCount`, `listLength` | KEDA: max workers; backlog per worker | 40; 50 | 2,000 queued docs → 40 workers |
 | `terminationGracePeriodSeconds` | time a pod gets to finish work before being killed | 30 (default), 120+ for LLMs | — |
 | `num_requests_waiting` | vLLM queue length: the right scaling signal | 0 at rest | 30 waiting ⇒ add replicas |
-| `gpu_cache_usage_perc` | vLLM: share of KV cache in use | < 90% healthy | 98% ⇒ concurrency-capped |
+| `kv_cache_usage_perc` | vLLM: share of KV cache in use | < 90% healthy | 98% ⇒ concurrency-capped |
 | recall@k | share of test questions whose right chunk is in the top `k` | 0.8–0.95 | used as the rollout gate (§12.3) |
 | OCU | OpenSearch Compute Unit (Bedrock default store) | 2 minimum | 2 × $0.24 × 730 ≈ $350/month |
 
@@ -759,7 +759,7 @@ Sizing decays. These are the metrics that tell you it has:
 | `DCGM_FI_DEV_GPU_UTIL` | DCGM exporter | **Necessary but deeply misleading** — reads ~100% during one slow decode. Never autoscale on it. |
 | `DCGM_FI_DEV_FB_USED` | DCGM | Actual VRAM headroom — your §7.2 math, validated |
 | `vllm:num_requests_waiting` | vLLM | **The real saturation signal.** Autoscale on this. |
-| `vllm:gpu_cache_usage_perc` | vLLM | KV pressure. Sustained >90% ⇒ you are concurrency-capped by §7.2.1. |
+| `vllm:kv_cache_usage_perc` | vLLM | KV pressure (was `vllm:gpu_cache_usage_perc` before the V1 engine). Sustained >90% ⇒ you are concurrency-capped by §7.2.1. |
 | `vllm:time_to_first_token_seconds` | vLLM | Prefill health; regression here is usually §7.2.2 |
 | Queue depth / consumer lag | Redis/Kafka | Write path health, and the ingestion autoscaler's input |
 | Cost per 1k queries | Your own | The only metric that composes with everything above |
@@ -1439,7 +1439,7 @@ question whether residency really covers generation.
 1. **"Every night 01:00–03:00, p95 goes from 0.8 s to 40 s. No errors. GPU utilization 100%."**
    Diagnosis: a batch job shares the online GPUs (§2.1). Check the ingestion schedule; separate
    pools and PriorityClasses.
-2. **"vLLM shows `gpu_cache_usage_perc` 98%, `num_requests_waiting` 30, TTFT 20 s, GPU util looks
+2. **"vLLM shows `kv_cache_usage_perc` 98%, `num_requests_waiting` 30, TTFT 20 s, GPU util looks
    fine."** Diagnosis: KV-cache bound (§7.2.1). Cap `max_model_len`, FP8 KV cache, FP8 weights,
    then add replicas.
 3. **"The first answer each morning times out; later ones are fast."** Diagnosis: scale-to-zero cold
@@ -1487,7 +1487,7 @@ request of the day fails → 17.3 · slow API, low CPU → 17.4 · silent qualit
 - **Setup:** 70B at FP16 on 2×H100, vLLM defaults, 8k-token RAG prompts.
 - **Symptom:** TTFT 20 s at 10 QPS; GPU utilization high but throughput low.
 - **Diagnosis:** 0.9 × 160 GB = 144 GB usable; weights 140 GB leave ~4 GB of KV. One 8k request
-  needs 2.7 GB ⇒ ~1 concurrent request. `gpu_cache_usage_perc` 98%, 30 requests waiting.
+  needs 2.7 GB ⇒ ~1 concurrent request. `kv_cache_usage_perc` 98%, 30 requests waiting.
 - **Fix:** FP8 weights (70 GB) and FP8 KV (1.34 GB per 8k request). ~64 GB for KV after ~10 GB
   overhead ⇒ ~47 concurrent 8k requests.
 - **Lesson:** for RAG, size by KV cache, not by weights (§7.2.1).
