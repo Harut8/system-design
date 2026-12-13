@@ -201,6 +201,7 @@ Permissions uses Cedar (policy-based, with entity hierarchies) rather than tuple
 | **OpenFGA** | ReBAC (Zanzibar) | Modeling DSL | Graph queries, ListObjects, SDKs, consistency options | Needs tuple sync from your data |
 | **SpiceDB** | ReBAC (Zanzibar) | Schema language | Strong consistency (ZedTokens), caveats (ABAC conditions on edges) | Operating a separate datastore |
 | **Casbin** | Configurable (ACL/RBAC/ABAC) | PERM model config | Embedded library in many languages | Ad hoc models get messy |
+| **Cerbos PDP** (open source) | RBAC + ABAC with derived roles | YAML policies with CEL conditions | Stateless PDP run as a service or sidecar; policies compiled and tested in CI; query plans for list filtering; AuthZEN API | Stateless, so the caller sends principal and resource attributes with each request |
 | **Database RLS** | Row filters | SQL policies | Enforced at the data layer for every query | Only as good as the session variables you set (§12.2) |
 
 Cedar example:
