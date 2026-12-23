@@ -901,27 +901,38 @@ ANTI-PATTERN 9: NOT EXISTS vs. NOT IN WITH NULLs
 ANTI-PATTERN 10: LOCKING FULL TABLES FOR SCHEMA CHANGES
 
   Problem: ALTER TABLE acquires AccessExclusiveLock in PostgreSQL,
-  blocking ALL reads and writes.
+  blocking ALL reads and writes while it holds the lock. Two things make
+  that long:
 
   ALTER TABLE orders ADD COLUMN shipped_at TIMESTAMP;
-  -- Blocks every query on 'orders' until ALTER completes.
+  -- Metadata only, no rewrite, but it still needs the lock. Behind one
+  -- long-running query it waits, and every read and write that arrives
+  -- after it queues behind the waiting ALTER.
+
+  ALTER TABLE orders ALTER COLUMN amount TYPE NUMERIC(12,2);
+  -- Most type changes (and ADD COLUMN with a volatile default such as
+  -- clock_timestamp()) rewrite the whole table under the lock.
   -- On a 500M row table, this can take minutes.
 
   Fix: use non-blocking DDL patterns:
-  -- PG: ADD COLUMN with DEFAULT is instant since PG 11
-  ALTER TABLE orders ADD COLUMN shipped_at TIMESTAMP DEFAULT NULL;
+  -- Bound the lock wait so a blocked ALTER fails fast; retry it:
+  SET lock_timeout = '2s';
+  -- PG 11+: ADD COLUMN with a constant DEFAULT is instant too
+  ALTER TABLE orders ADD COLUMN status TEXT DEFAULT 'new';
   -- Instant! Default stored in catalog, not backfilled.
 
   -- For other alterations, use CREATE INDEX CONCURRENTLY:
   CREATE INDEX CONCURRENTLY idx_orders_shipped ON orders (shipped_at);
   -- Does not block reads or writes (takes longer, uses more resources).
 
-  -- For column type changes, use a multi-step migration:
-  1. Add new column (instant)
-  2. Backfill new column in batches (UPDATE ... WHERE id BETWEEN x AND y)
-  3. Deploy app to read/write both columns
-  4. Rename columns (instant, brief lock)
-  5. Drop old column (instant)
+  -- For column type changes or renames, expand/contract across deploys:
+  1. Add new column (instant: nullable, no default)
+  2. Deploy app that writes both columns (still reads the old one)
+  3. Backfill new column in batches (UPDATE ... WHERE id BETWEEN x AND y)
+  4. Deploy app that reads the new column; then stop writing the old one
+  5. Drop old column once no running version reads it (instant)
+  -- Never RENAME COLUMN as a step: the lock is brief, but pods still
+  -- running the old code query the old name and fail until replaced.
 
   MySQL: ALTER TABLE is usually blocking in InnoDB.
     Use pt-online-schema-change (Percona) or gh-ost (GitHub)
