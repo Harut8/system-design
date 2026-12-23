@@ -2808,17 +2808,30 @@ Rolling deployments mean old and new workers run simultaneously. Schema changes 
 
 ```
 Expand/Contract pattern:
-1. EXPAND: Add new column (nullable, with default)
-   ALTER TABLE jobs_active ADD COLUMN new_field TEXT DEFAULT 'v1';
-   
-2. MIGRATE: Backfill existing rows
-   UPDATE jobs_active SET new_field = compute(old_field) WHERE new_field IS NULL;
-   
-3. Deploy new code that writes both old and new columns
-   
-4. CONTRACT: Drop old column once all workers use the new one
+1. EXPAND: Add the new column, nullable and with NO default
+   SET lock_timeout = '2s';   -- fail fast instead of queueing traffic; retry
+   ALTER TABLE jobs_active ADD COLUMN new_field TEXT;
+
+2. DUAL-WRITE: Deploy code that writes both old_field and new_field
+   (reads still use old_field). From here on, every new row is complete.
+
+3. BACKFILL: Fill the rows written before step 2, in small batches
+   UPDATE jobs_active SET new_field = compute(old_field)
+   WHERE id IN (SELECT id FROM jobs_active
+                WHERE new_field IS NULL LIMIT 1000);
+   -- repeat until it updates 0 rows; pause between batches
+
+4. SWITCH READS: Deploy code that reads new_field. Once no worker runs
+   the old version, stop writing old_field.
+
+5. CONTRACT: Drop the old column
    ALTER TABLE jobs_active DROP COLUMN old_field;
 ```
+
+The order matters. A constant `DEFAULT` in step 1 would give every existing row a value, so
+the `new_field IS NULL` backfill would match nothing and the old rows would keep the default
+instead of `compute(old_field)`. Backfilling before dual-write is deployed leaves a gap: rows
+inserted between the two steps never get the new value.
 
 Never rename a column or change its type in a single deploy — old workers will crash.
 
