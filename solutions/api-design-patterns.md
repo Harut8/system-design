@@ -1113,10 +1113,14 @@ the same text (`.*.*=.*`), alternations that overlap (`(a|aa)+`), all applied to
 ```http
 # Response headers for deprecated endpoints
 HTTP/1.1 200 OK
-Deprecation: Sun, 01 Jan 2024 00:00:00 GMT
+Deprecation: @1704067200
 Sunset: Sun, 01 Jul 2024 00:00:00 GMT
 Link: </api/v2/users>; rel="successor-version"
 ```
+
+The two headers use different date formats. `Deprecation` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745.html))
+is a Structured Fields date: `@` followed by Unix seconds, here 2024-01-01T00:00:00Z.
+`Sunset` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594.html)) is an HTTP-date.
 
 ---
 
