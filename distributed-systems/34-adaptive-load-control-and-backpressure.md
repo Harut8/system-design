@@ -2364,7 +2364,7 @@ THE LINE:
 │                                                                      │
 │  HEALTH/READINESS ENDPOINT LOGIC:                                    │
 │    What "healthy" means (infra hosts the probe, app defines it)     │
-│    Readiness: "can I serve traffic?" (check DB pool, cache, deps)   │
+│    Readiness: "send ME traffic?" (own state only, no shared deps)   │
 │    Liveness: "is my process stuck?" (event loop responsive)         │
 │    Startup: "have I finished initializing?" (cache warmed, etc.)    │
 │                                                                      │
@@ -2784,7 +2784,8 @@ FAILURE 5: Health probe kills pods under legitimate load
             Liveness should ONLY check "is the process stuck?"
             Readiness checks "can I serve traffic?"
   Fix:      Liveness: simple in-process check (return 200, no I/O).
-            Readiness: check DB connection, cache, downstream deps.
+            Readiness: this pod's own state (initialized, not draining).
+            Never a shared DB, cache or downstream service (§13.9.7).
             Failed readiness → stop traffic (don't restart the pod).
             Failed liveness → restart (process is deadlocked).
 ```
@@ -2847,12 +2848,12 @@ COORDINATION CHECKLIST:
   Health Probes:
   ┌──────────────────────────────────────────────────────────────┐
   │ App:  liveness checks = ___ (process health only, no I/O)   │
-  │ App:  readiness checks = ___ (deps, pool, cache)            │
+  │ App:  readiness checks = ___ (own state; no shared deps)    │
   │ Infra: liveness period/timeout/threshold = ___              │
   │ Infra: readiness period/timeout/threshold = ___             │
   │                                                              │
   │ RULE: liveness timeout > worst-case event loop delay        │
-  │       readiness timeout > worst-case DB ping time           │
+  │       readiness probe never calls a shared dependency       │
   │       Use startup probes for slow-initializing services     │
   └──────────────────────────────────────────────────────────────┘
 ```
@@ -3773,65 +3774,87 @@ THE THREE PROBES — Different questions, different answers:
         Total: 10 × 5 = 50 seconds before restart.
 
 
-  READINESS: "Can this pod serve traffic?"
-    Check:   Dependencies available? Pool healthy? Initialized?
+  READINESS: "Should the load balancer send traffic to THIS pod?"
+    Check:   Initialized? Not shutting down? This pod's own state healthy?
     Effect:  FAIL → Kubernetes REMOVES pod from Service endpoints.
              No traffic routed to this pod. Pod stays running.
     Recover: When check passes again → pod re-added to endpoints.
 
-    WHAT TO CHECK:
-      ✓ Database connection pool: can acquire a connection in <100ms?
-      ✓ Redis connection: PING responds?
-      ✓ Critical downstream service: health endpoint responds?
-      ✓ Cache warmed? (for services that need warm cache)
+    WHAT TO CHECK (in-process state only):
       ✓ Internal state: is the service past initialization?
+      ✓ Cache warmed? (for services that need a warm local cache)
+      ✓ Draining? Flip to failing on SIGTERM so endpoints drain (§13.9.3).
+      ✓ Local resources: own worker pool not wedged, own config loaded.
+      ✗ DO NOT: query the shared database.
+      ✗ DO NOT: PING the shared Redis.
+      ✗ DO NOT: call a downstream service's health endpoint.
 
-    WHY EACH CHECK:
-      DB pool check: if the pool is exhausted, this pod will time out
-        on every request. Stop sending traffic until connections free up.
-      Redis check: if cache is down and every request hits DB,
-        this pod will overload the database. Stop traffic until cache returns.
-      Downstream check: if a critical dependency is down, this pod
-        will just proxy errors. Better to fail readiness and let the
-        client hit a pod whose dependency IS up (different AZ, etc.).
+    WHY NOT CHECK SHARED DEPENDENCIES:
+      Every pod talks to the SAME database and the SAME Redis. When one
+      of them blips, every pod fails readiness in the same probe period.
+      The Service is left with ZERO endpoints, and the ingress returns
+      503 for every route, including the ones that never touch that
+      dependency (static pages, cached reads, the degraded paths you
+      built in §10). A partial degradation becomes a full outage.
+
+      Removing pods does not help: the pods that remain depend on the
+      same database. And when it recovers, every pod rejoins in the
+      same period, so the full load lands on a cold dependency at once.
+
+      Some load balancers protect you from this, Kubernetes Services do
+      not. Envoy stops honouring health status when fewer than 50% of
+      hosts are healthy (its "panic threshold") and AWS ALB/NLB fail
+      open when every target is unhealthy. kube-proxy has no such mode:
+      zero ready pods means zero endpoints.
+
+    WHERE DEPENDENCY HEALTH GOES INSTEAD:
+      Per request:  timeouts, circuit breakers (ch. 33 §3), a degraded
+                    response or a fast 503 with Retry-After.
+      Overload:     a pod whose DB pool is exhausted sheds load with its
+                    concurrency limit (§6) instead of leaving rotation.
+      Visibility:   export dependency health as a metric and alert on it;
+                    a separate /health/deps endpoint for dashboards that
+                    no probe points at.
+      One bad pod:  if only THIS pod cannot reach a dependency that the
+                    others reach fine, that is a local fault. Outlier
+                    detection at the proxy (ejecting the endpoint with an
+                    error rate far above its peers) catches it better than
+                    a probe, because it compares pods with each other.
 
     IMPLEMENTATION:
+      state = {"initialized": False, "draining": False}
+
       @app.get("/ready")
       async def readiness():
-          checks = {}
+          if not state["initialized"] or state["draining"]:
+              return JSONResponse(status_code=503,
+                                  content={"status": "not_ready"})
+          return {"status": "ready"}
 
-          # DB pool check — can we get a connection?
+      @app.get("/health/deps")   # dashboards only; no probe points here
+      async def dependency_health():
+          checks = {}
           try:
               async with async_session() as session:
                   await asyncio.wait_for(
-                      session.execute(text("SELECT 1")),
-                      timeout=0.1  # 100ms max
-                  )
+                      session.execute(text("SELECT 1")), timeout=0.1)
               checks["database"] = "ok"
           except Exception:
               checks["database"] = "failed"
-              return JSONResponse(
-                  status_code=503,
-                  content={"status": "not_ready", "checks": checks}
-              )
-
-          # Redis check
           try:
               await asyncio.wait_for(redis.ping(), timeout=0.05)
               checks["redis"] = "ok"
           except Exception:
               checks["redis"] = "failed"
-              return JSONResponse(status_code=503, content={...})
-
-          return {"status": "ready", "checks": checks}
+          return {"checks": checks}   # always 200: this reports, it does not gate
 
     TUNING:
       periodSeconds: 5         # check every 5s
-      timeoutSeconds: 3        # allow 3s (includes DB + Redis ping)
+      timeoutSeconds: 1        # in-process check, no I/O to wait on
       failureThreshold: 2      # 2 failures = remove from endpoints
       successThreshold: 2      # 2 successes = re-add to endpoints
       Time to remove: 5 × 2 = 10 seconds.
-      Time to recover: 5 × 2 = 10 seconds after deps recover.
+      Time to recover: 5 × 2 = 10 seconds after the pod is ready again.
 
 
   STARTUP: "Has this pod finished initializing?"
