@@ -25,7 +25,7 @@ Use this structure for every system design problem:
 
 ```text
 1. Requirements    (5 min)  → What are we building?
-2. Estimations     (5 min)  → How big is it?
+2. Estimations     (0-5 min) → Only the numbers that change a decision
 3. API Design      (5 min)  → What's the interface?
 4. High-Level      (10 min) → Draw the boxes
 5. Deep Dive       (15 min) → Solve the hard parts
@@ -52,7 +52,11 @@ Use this structure for every system design problem:
 
 ### Step 2: Capacity Estimation
 
-Calculate these numbers:
+Estimate only what changes a decision. If 1,000 writes/s fits on one Postgres primary, say so
+and move on; do the arithmetic when it picks a component, a shard count or a cost. Interviewers in
+2025-26 penalise five minutes of arithmetic that never gets used more than skipping it out loud.
+
+Numbers that often matter:
 - **QPS** (queries per second)
 - **Storage** (total data size)
 - **Bandwidth** (data transfer)
@@ -193,7 +197,25 @@ Main memory reference                 100 ns
 SSD random read                    16,000 ns  (16 μs)
 HDD seek                       10,000,000 ns  (10 ms)
 Same datacenter round trip       500,000 ns  (0.5 ms)
+Cross-AZ round trip (same region)   1-2 ms
+Cross-region round trip            50-150 ms
 Cross-continent round trip   150,000,000 ns  (150 ms)
+```
+
+### Capacity of One Machine (2026 cloud hardware)
+
+Old rules of thumb ("shard at 100 GB") come from old hardware. One box is big now, so justify
+sharding with a number before you draw it.
+
+```text
+General-purpose instance         128 vCPU, 512 GiB RAM
+Memory-optimized instance        4 TB RAM (up to 24 TB on the largest)
+Local NVMe on one instance       ~60 TB
+NIC bandwidth                    25 Gbps common, 50-100+ Gbps on large instances
+
+Order of magnitude, measure your own:
+One Redis instance               ~100K simple ops/s (commands run on one thread)
+One Postgres primary             thousands to tens of thousands of writes/s, multi-TB data
 ```
 
 ### Common Calculations
@@ -539,16 +561,22 @@ Fixed Window:
 **Implementation:**
 
 ```text
-Redis-based rate limiter:
+Redis fixed-window limiter (one key per user per minute):
 
+key = user:{user_id}:requests:{epoch_minute}
 MULTI
-  INCR user:{user_id}:requests
-  EXPIRE user:{user_id}:requests 60
+  INCR key
+  EXPIRE key 60 NX        # NX (Redis 7+): set the TTL only on the first request
 EXEC
 
 if requests > limit:
-    return 429 Too Many Requests
+    return 429 Too Many Requests   # with Retry-After
 ```
+
+Don't run a plain `EXPIRE key 60` on every request: each call pushes the TTL back, so a client
+that keeps retrying more often than once a minute never sees the counter reset and stays blocked.
+For smoother limits use a token bucket or GCRA in a Lua script (see the
+[rate limiter task](tasks/api-gateway-rate-limiter.md)).
 
 ---
 
@@ -636,24 +664,33 @@ Server:
 
 **Problem:** Preventing concurrent modifications
 
-**Redis Lock (Redlock):**
+**Single-instance Redis lease:**
 
 ```text
-SET lock:resource value NX EX 30
+SET lock:resource <random-token> NX PX 30000
 
 NX = only if not exists
-EX = expire in 30 seconds
+PX = expire in 30 seconds
 
-Release:
-if GET lock:resource == my_value:
-    DEL lock:resource
+Release atomically with a Lua script (a GET followed by a DEL can delete a lock
+that expired and was taken by another client in between):
+
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("DEL", KEYS[1])
+end
+return 0
 ```
 
 **Considerations:**
 - Always set expiration (prevent deadlock)
-- Use unique value per client (prevent wrong release)
+- Use a unique token per client (prevent wrong release)
 - Consider lock extension for long operations
-- Handle clock skew in distributed systems
+- A lease is not mutual exclusion: a client can pause (GC, network) past its TTL and still
+  write. When correctness matters, pass a **fencing token** (a number that only goes up, such as
+  an etcd revision or a DB sequence) and have the storage reject older tokens. See
+  [consensus and distributed locking](distributed-systems/03-consensus-raft-and-distributed-locking.md).
+- Redlock (the same lease across N independent Redis nodes) still needs fencing for
+  correctness; for that, use etcd, ZooKeeper or a database row lock instead.
 
 ### 5. Hot Partitions / Hotspots
 
@@ -692,11 +729,16 @@ while attempt <= max_retries:
         result = make_request()
         return result
     except RetriableError:
-        delay = min(base_delay * (2 ** attempt), max_delay)
-        delay = delay + random(0, delay * 0.1)  # jitter
+        cap = min(base_delay * (2 ** attempt), max_delay)
+        delay = random(0, cap)  # "full jitter": spreads retries out instead of syncing them
         sleep(delay)
         attempt += 1
 ```
+
+Put a **retry budget** on top (for example, retries may add at most 10% to traffic) and retry at
+one layer only. Retries at every layer multiply: three layers with three attempts each turn one
+request into 27 when a dependency is down. See
+[resilience patterns](distributed-systems/33-resilience-patterns-circuit-breakers.md).
 
 **Circuit Breaker:**
 
@@ -790,10 +832,11 @@ Phase 4: Cleanup
 | Mistake | Better Approach |
 | ------- | --------------- |
 | Jumping into design | Spend 5 min on requirements |
-| Not doing math | Always estimate scale |
+| Math that changes nothing | Estimate the numbers that pick a component, shard count or cost |
 | Single point of failure | Add redundancy everywhere |
 | Ignoring failures | Discuss what happens when X fails |
-| Over-engineering | Start simple, scale when needed |
+| Over-engineering | Start simple, scale when needed; one big box goes further than you think |
+| Listing options without choosing | Pick one, say why, say when you'd switch |
 | Not discussing trade-offs | Every choice has pros/cons |
 | Forgetting about costs | Mention cost implications |
 | No security consideration | Authentication, encryption, validation |
@@ -911,27 +954,11 @@ Before finalizing any design, verify:
 
 ---
 
-## Practice Problems (Ordered by Difficulty)
+## Practice Problems
 
-### Beginner
-1. URL Shortener
-2. Paste Bin
-3. Rate Limiter
-
-### Intermediate
-4. Twitter/News Feed
-5. Instagram/Photo Sharing
-6. Chat System (WhatsApp)
-7. Notification System
-8. Search Autocomplete
-
-### Advanced
-9. YouTube/Video Streaming
-10. Uber/Ride Sharing
-11. Google Docs (Collaborative Editing)
-12. Distributed Task Scheduler
-13. Payment System
-14. Stock Exchange
+The worked problems live in [Design Tasks](tasks/README.md), each with a solution, curveballs and
+a scoring rubric. The full question bank, including the commonly asked questions this site has not
+written up yet, is in [Interview Prep](INTERVIEW-PREP.md#question-bank).
 
 ---
 
