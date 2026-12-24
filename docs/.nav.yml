@@ -3,6 +3,7 @@
 # filename prefixes (00-, 01-, ...), so the default ascending sort is correct.
 nav:
   - index.md
+  - Interview Prep: INTERVIEW-PREP.md
   - System Design Guide: SYSTEM-DESIGN-GUIDE.md
   - Python & Systems Internals: python-mastery
   - Databases & Storage: databases

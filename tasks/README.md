@@ -44,7 +44,7 @@ gateway → RAG → tool platform → agent orchestration for AI systems.
 | Minutes (of 45) | Step | Output |
 |---|---|---|
 | 0–5 | Clarify | Functional scope, non-goals, the two or three numbers that drive the design |
-| 5–10 | Estimate | QPS (peak, not average), storage growth, the read/write ratio, one cost figure |
+| 5–10 | Estimate | Only the numbers that pick a component, a shard count or a cost: usually peak QPS, storage growth, read/write ratio. Skip the rest out loud |
 | 10–20 | High-level design | Boxes and arrows, the data model, the API for the main call |
 | 20–35 | Deep dives | The two hardest parts, chosen by you, with trade-offs stated |
 | 35–40 | Failure and security | What breaks first, what happens then, who can see which data |
@@ -52,6 +52,9 @@ gateway → RAG → tool platform → agent orchestration for AI systems.
 
 3. Then work through the task's **Interview Kit** curveballs without looking at the hints.
 4. Read the solution and score yourself with the rubric below. Redo the task a week later.
+
+For how the interview format changed in 2025-26, what each level is judged on, and the commonly
+asked questions that have no task here yet, see [Interview Prep](../INTERVIEW-PREP.md).
 
 ## Scoring rubric
 

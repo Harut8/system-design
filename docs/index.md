@@ -120,6 +120,9 @@ repository alongside them.
 
 ## Also here
 
+- [__Interview Prep__](INTERVIEW-PREP.md) — how system design interviews
+  work in 2026, what each level is judged on, a study order through these
+  notes, and a question bank marked with what is covered here.
 - [__System Design Guide__](SYSTEM-DESIGN-GUIDE.md) — the cross-cutting
   reference that ties the tracks together.
 - [__Kubernetes Labs__](k8s-learn/README.md) — hands-on task sheets with

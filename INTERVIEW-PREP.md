@@ -1,0 +1,211 @@
+---
+description: >-
+  How system design interviews work in late 2026, what each level is judged
+  on, the order to study these notes in, and a question bank that shows which
+  commonly asked problems have a worked solution here.
+---
+
+# Interview Prep (late 2026)
+
+The rest of this site goes deep. This page is the short path for an interview: what the loop
+looks like now, how you are judged, what to read in which order, and which questions to practise.
+Sources and their dates are at the end. Company formats change often and vary by team, so confirm
+yours with the recruiter.
+
+---
+
+## What changed in the loop (2025-26)
+
+| Change | What to do about it |
+|---|---|
+| **AI-enabled coding rounds.** Meta piloted them in mid-2025 and, from late 2025, uses a 60-minute CoderPad round with a built-in AI assistant and a multi-file codebase in place of one classic coding round. It is judged on problem solving, code quality and how well you check the AI's output. | Practise reading unfamiliar code and verifying generated code. The design rounds themselves still run without AI at most companies. |
+| **Design captured as text.** Some Meta candidates in spring 2026 report a design round where the diagram is written as Mermaid in CoderPad instead of drawn in Excalidraw. Early reports, varies by team. | Be able to sketch boxes and arrows as Mermaid (`flowchart LR`) as fast as you draw them. |
+| **In-person rounds are back.** Google added at least one in-person round from August 2025 to check fundamentals; Cisco and McKinsey did the same. | Practise on a whiteboard or paper with no autocomplete and no notes. |
+| **Product Architecture vs System Design.** Meta runs both. Product Architecture leans on APIs, user flows and the data model; System Design leans on scale and internals. Both are scored on problem navigation, solution design, technical excellence and communication. | Prepare one approach and shift the emphasis to match the round. |
+| **AI and LLM systems questions.** AI labs ask about inference batching, GPU utilisation and moving model weights to thousands of GPUs. Companies shipping AI ask about RAG, agents, evaluation, cost and prompt injection. | See the [AI and LLM part of the question bank](#ai-and-llm-systems). |
+| **Design-doc review prompts.** Candidates report being handed a flawed design doc (for example a batch inference service) and asked to find the failures and fix them. | Practise by reading a solution on this site and listing what breaks under load, failure and abuse before reading its failure section. |
+| **Reasoning over recall.** Interviewers change a constraint mid-design and come back to earlier answers to check consistency. Some behavioral rounds now ask how you have used AI on your team. | Work the curveballs in each task's Interview Kit out loud. |
+
+---
+
+## How each level is judged
+
+| | Mid-level | Senior | Staff+ |
+|---|---|---|---|
+| **Breadth vs depth** | Broad; explain any box you add and why it is there | Fundamentals assumed; depth in about two areas, backed by real experience | Depth across several areas; teaching the interviewer something is a plus |
+| **Who drives** | You lead requirements, API and high-level design; the interviewer leads later | You steer and keep the discussion on the solution | You lead almost the whole hour, as a peer |
+| **Trade-offs** | Not expected to find the hard parts alone | Name what makes this system hard early, and the limits of your own design | Anticipate problems before they are asked; propose new approaches |
+
+Staff-level signals that interviewers look for:
+
+- **Find the crux fast.** Name the hard part early, shortcut the easy parts, come back to the hard part.
+- **Cut complexity.** Ask how much scale is really needed; start with the simplest design that meets it.
+- **Decide.** Pick one option with a reason and say when you would switch. Listing three options
+  and waiting for the interviewer to choose reads as a lower level.
+- **Skip the basics.** Explaining how a load balancer works wastes time at this level.
+
+The [scoring rubric](tasks/README.md#scoring-rubric) turns these into seven scored rows.
+
+---
+
+## Learning path
+
+Follow the steps in order. Each links the chapters on this site that cover it; gaps are marked
+**not on the site yet**.
+
+### 1. The framework and the numbers (day 1)
+
+- [System Design Guide](SYSTEM-DESIGN-GUIDE.md): the framework, the questions to ask, latency and
+  capacity numbers. Estimate only the numbers that change a decision.
+- [How to practice](tasks/README.md#how-to-practice): the 45-minute shape and the rubric.
+
+### 2. Core concepts (week 1)
+
+| Concept | Read |
+|---|---|
+| API design | [API design patterns](solutions/api-design-patterns.md) |
+| Data modeling and indexes | [Database design best practices](solutions/database-design-best-practices.md), [indexing internals](databases/06-indexing-internals.md) |
+| Caching | [Caching strategies](distributed-systems/08-caching-strategies-and-patterns.md) |
+| Sharding and consistent hashing | [Sharding](distributed-systems/10-sharding-and-consistent-hashing.md) |
+| Replication, consistency, CAP and PACELC | [System models](distributed-systems/00-primitives-and-system-models.md), [replication](distributed-systems/04-replication-and-consistency.md) |
+| Networking, HTTP, gRPC, WebSocket | [Networking and protocols](distributed-systems/17-networking-protocols-and-communication.md) |
+| Queues and event streams | [Kafka and event streaming](distributed-systems/07-kafka-and-event-streaming.md) |
+
+These chapters are long. For interview prep, read each one's opening section and the parts you
+cannot explain yet, then move on.
+
+### 3. Patterns that recur across questions (weeks 2-3)
+
+| Pattern | On this site | Questions that use it |
+|---|---|---|
+| Scaling reads | [Caching](distributed-systems/08-caching-strategies-and-patterns.md), [Instagram feed](tasks/instagram-feed.md) | Feeds, profiles, URL shortener |
+| Scaling writes, hot keys | [Sharding](distributed-systems/10-sharding-and-consistent-hashing.md), [distributed counter](tasks/distributed-counter.md) | Likes, metrics, leaderboards |
+| Contention (many buyers, one seat) | [Transactions](databases/05-transactions-and-concurrency.md), [locks and fencing](distributed-systems/03-consensus-raft-and-distributed-locking.md). No worked problem yet | Ticketmaster, flash sale, auction, Uber matching |
+| Multi-step processes | [Sagas, outbox, idempotency](distributed-systems/06-distributed-transactions-sagas-outbox-idempotency.md), [workflow orchestration](tasks/workflow-orchestration.md) | Payments, orders, onboarding |
+| Long-running jobs | [Job scheduler](tasks/job-scheduler.md), [DAG orchestration](tasks/dag-pipeline-orchestration.md) | Video processing, reports, LeetCode judging |
+| Real-time updates to clients | WebSocket section of [networking](distributed-systems/17-networking-protocols-and-communication.md). **Not on the site yet:** SSE vs long polling, routing messages to the server that holds a connection, presence | Chat, live comments, online chess, notifications |
+| Large files (blobs) | **Not on the site yet:** presigned URLs, multipart and resumable upload, chunked sync, CDN delivery | Dropbox, YouTube, Instagram uploads |
+| Geospatial search | A paragraph on Redis GEO in [in-memory databases](databases/10-in-memory-databases.md). **Not on the site yet:** geohash, quadtree, S2/H3 and how to pick | Uber, Yelp, Tinder, delivery |
+| Counting and top-K at scale | [Stream processing](distributed-systems/22-stream-processing-flink-watermarks-eos.md), [distributed counter](tasks/distributed-counter.md) | Ad click aggregator, top-K songs, trending |
+| Search | [Twitter search](tasks/twitter-search.md) | Post search, typeahead |
+| Rate limiting and overload | [Rate limiter](tasks/api-gateway-rate-limiter.md), [resilience](distributed-systems/33-resilience-patterns-circuit-breakers.md), [load control](distributed-systems/34-adaptive-load-control-and-backpressure.md) | Any public API, flash sale |
+| Collaborative editing | CRDTs in [multi-region](distributed-systems/36-multi-region-active-active-and-geo-replication.md). **Not on the site yet:** operational transformation and a worked editor | Google Docs, whiteboards |
+
+### 4. Key technologies, two minutes each (week 3)
+
+For each, be able to say what it is good at, where it breaks and what you would use instead:
+PostgreSQL ([OLTP internals](databases/07-oltp-databases.md)), Redis
+([in-memory databases](databases/10-in-memory-databases.md)), Kafka
+([event streaming](distributed-systems/07-kafka-and-event-streaming.md)), Flink
+([stream processing](distributed-systems/22-stream-processing-flink-watermarks-eos.md)),
+Cassandra and DynamoDB ([distributed databases](databases/19-distributed-databases-deep-dive.md)),
+Elasticsearch ([Twitter search](solutions/twitter-search-design.md)), etcd and ZooKeeper
+([consensus](distributed-systems/03-consensus-raft-and-distributed-locking.md)), and durable
+execution engines like Temporal ([workflow orchestration](solutions/workflow-orchestration-design.md)).
+
+### 5. Senior and staff deep dives (week 4)
+
+[SLOs and error budgets](distributed-systems/35-reliability-math-slos-and-error-budgets.md),
+[multi-region](distributed-systems/36-multi-region-active-active-and-geo-replication.md),
+[disaster recovery](distributed-systems/38-disaster-recovery-backups-rpo-rto.md),
+[production debugging](distributed-systems/37-distributed-systems-debugging.md),
+[observability mental models](sre-observability/00-mental-models.md), and
+[identity](identity/00-mental-models.md) for the security part of every answer.
+
+### 6. AI and LLM systems (if the role touches AI)
+
+[RAG mental models](ai-rag/00-mental-models.md),
+[hybrid retrieval](ai-rag/04-retrieval-hybrid-and-reranking.md),
+[context engineering](ai-rag/06-context-engineering.md),
+[evaluation](ai-rag/08-evaluation-methodology.md),
+[guardrails and prompt injection](ai-rag/17-safety-guardrails-and-prompt-injection.md),
+[agent orchestration](ai-rag/22-agent-orchestration-patterns.md),
+[model gateway](ai-rag/23-multi-llm-model-gateway.md),
+[LLM inference observability](gpu-observability/14-llm-inference-observability.md),
+then the AI tasks below.
+
+### 7. Practice (the whole time)
+
+Work the [design tasks](tasks/README.md) timed and out loud, then score yourself. Do at least two
+mock interviews with a person before the real one. Practise once on paper and once with Mermaid.
+
+The depth tracks (CPython internals, Kubernetes internals, and the formal verification and BFT
+phases of the [distributed systems roadmap](distributed-systems/README.md)) are for the job and
+for staff deep dives. Most interviews will not test them.
+
+---
+
+## Question bank
+
+Gathered from the most cited 2026 question lists (see Sources). "Partly" means a task here covers
+the core of it but not the whole question.
+
+### Classic product and infrastructure
+
+| Question | Main patterns | On this site |
+|---|---|---|
+| URL shortener (Bitly) | ID generation, read scaling | Not yet |
+| Dropbox / file sync | Blobs, chunking, sync | Not yet |
+| Yelp / nearby places | Geospatial | Not yet |
+| Local delivery | Geospatial, inventory | Not yet |
+| Ticketmaster / ticket booking | Contention, reservations with a timeout | Not yet |
+| Flash sale | Contention, overload | Not yet |
+| Online auction | Contention, real-time | Not yet |
+| Instagram / news feed | Fan-out, caching | [Yes](tasks/instagram-feed.md) |
+| Tinder | Geospatial, matching | Not yet |
+| LeetCode / online judge | Sandboxed code execution, queues | Not yet |
+| WhatsApp / chat | Real-time, delivery guarantees, presence | Not yet |
+| Live comments | Real-time fan-out | Not yet |
+| Notification system | Fan-out, push providers, preferences | Not yet |
+| Distributed cache | Sharding, eviction, replication | Partly: [key-value store](tasks/key-value-store.md) |
+| Rate limiter | Token bucket, distributed limits | [Yes](tasks/api-gateway-rate-limiter.md) |
+| Job scheduler | Leases, retries, fairness | [Yes](tasks/job-scheduler.md) |
+| YouTube | Blobs, transcoding, CDN | Not yet |
+| Top-K songs / videos | Stream aggregation, sketches | Not yet |
+| Game leaderboard | Sorted sets, sharded ranking | Not yet |
+| Ad click aggregator | Stream processing, exactly-once counts, reconciliation | Partly: [distributed counter](tasks/distributed-counter.md) |
+| Metrics monitoring | Time-series ingest and query | Partly: [SRE track](sre-observability/ROADMAP.md), no task |
+| Uber | Geospatial, matching, contention | Not yet |
+| Robinhood / trading | Order flow, market data | [Yes](tasks/ibkr-trading-platform.md) |
+| Google Docs | OT or CRDT, real-time | Not yet |
+| Web crawler | Frontier, politeness, dedup | Partly: [AI search engine](tasks/ai-search-engine.md) |
+| Post search | Inverted index, real-time ingest | [Yes](tasks/twitter-search.md) |
+| Payment system | Idempotency, ledger, reconciliation | Not yet |
+| Online chess | Real-time, game state | Not yet |
+| Price tracker, news aggregator, Strava | Scheduled crawling, feeds, geo | Not yet |
+| Distributed counter, key-value store, feature store, DAG and workflow orchestration | | [Yes](tasks/README.md) |
+
+### AI and LLM systems
+
+| Question | Main patterns | On this site |
+|---|---|---|
+| Design ChatGPT (the chat product) | Token streaming, reconnects, GPU scheduling, per-tier fairness, long-conversation cost | Partly: [LLM gateway](tasks/llm-gateway.md), [ML inference platform](tasks/ml-inference-platform.md) |
+| LLM inference API and request batching | Continuous batching, KV cache, GPU utilisation | [Yes](tasks/ml-inference-platform.md) |
+| Distribute 500 GB of model weights to 1,000 GPU workers | Bandwidth lower bounds, peer-to-peer fan-out | Not yet |
+| Prompt playground | Saved prompts, edit conflicts, revocable share links | Not yet |
+| Enterprise RAG with ACLs | Hybrid retrieval, reranking, permissions | [Yes](tasks/rag-platform.md) |
+| Agent harness and evaluation | Durable runs, tools, evals | [Yes](tasks/agent-orchestration.md), [evaluation](tasks/ai-observability-evaluation.md) |
+| Content moderation (text, image, video) | Classifier cascades, human review queues | Not yet |
+| Fine-tuning platform | Data pipelines, GPU scheduling, model registry | Not yet |
+| Image or video generation service | GPU fleet, queues, long-running jobs | Not yet |
+| Recommendation system | Two-tower retrieval, ranking | [Yes](tasks/recommendation-system.md) |
+| AI search, LLM gateway, tool platform, agent platform | | [Yes](tasks/README.md) |
+| Review a flawed design doc | Finding failure, scaling and abuse gaps | Not yet (practise on any solution here) |
+
+---
+
+## Sources
+
+Checked on 24 December 2026.
+
+- Hello Interview, [Meta E6 interview guide](https://www.hellointerview.com/guides/meta/e6) (2026): loop structure, Product Architecture vs System Design, AI-enabled coding from late 2025, Mermaid design reports from spring 2026, most asked questions.
+- Hello Interview, [problem breakdowns](https://www.hellointerview.com/learn/system-design/problem-breakdowns/overview) (2026): the 32 common questions and the core concepts, technologies and patterns list.
+- Hello Interview, [delivery framework](https://www.hellointerview.com/learn/system-design/in-a-hurry/delivery): estimate only when it changes the design.
+- Hello Interview, [numbers to know](https://www.hellointerview.com/learn/system-design/core-concepts/numbers-to-know) (2026 figures): single-machine capacity and latency.
+- Hello Interview, [what is expected at each level](https://www.hellointerview.com/blog/the-system-design-interview-what-is-expected-at-each-level) and [staff-level system design](https://www.hellointerview.com/blog/staff-level-system-design).
+- 404 Media, [Meta is going to let job candidates use AI during coding tests](https://www.404media.co/meta-is-going-to-let-job-candidates-use-ai-during-coding-tests/) (July 2025), and CoderPad, [AI in the interview is not cheating](https://coderpad.io/blog/hiring-developers/ai-in-the-interview-is-not-cheating-it-is-the-job-according-to-meta/) (30 Oct 2025).
+- Axios, [Companies embrace in-person interviews](https://www.axios.com/2025/08/12/in-person-job-interview-artificial-intelligence) (12 Aug 2025).
+- interviewing.io, [How is AI changing interview processes](https://interviewing.io/blog/how-is-ai-changing-interview-processes-not-much-and-a-whole-lot) (updated after Oct 2025).
+- igotanoffer, [Generative AI system design interview](https://igotanoffer.com/en/advice/generative-ai-system-design-interview) (updated 30 Apr 2026).
+- PracHub candidate-reported question lists for [Anthropic system design](https://prachub.com/companies/anthropic/categories/system-design) and [OpenAI ML system design](https://prachub.com/companies/openai/categories/ml-system-design) (entries dated Jul 2025 to Dec 2026). Self-reported by candidates, not confirmed by the companies.
+- ByteByteGo, [Generative AI System Design Interview](https://blog.bytebytego.com/p/our-new-book-generative-ai-system) (book, Nov 2024).

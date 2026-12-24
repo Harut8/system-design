@@ -35,6 +35,7 @@ CONTENT_DIRS=(
 
 # Root-level notes published alongside them.
 ROOT_DOCS=(
+  INTERVIEW-PREP.md
   SYSTEM-DESIGN-GUIDE.md
 )
 
