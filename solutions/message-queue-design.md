@@ -1,0 +1,160 @@
+# Distributed Message Queue (Kafka-like): Design Document
+
+An interview-length design for the [message queue task](../tasks/message-queue.md). The core idea
+is **a replicated, partitioned, append-only log**; almost every other property follows from it.
+For Kafka specifics see the [Kafka chapter](../distributed-systems/07-kafka-and-event-streaming.md).
+
+---
+
+## 1. Requirements and the numbers that matter
+
+| Number | Value | What it decides |
+|---|---|---|
+| Ingress | 1M msg/s × 1 KB = 1 GB/s | With replication factor 3, 3 GB/s of disk writes and 2 GB/s of replica traffic across the cluster. |
+| Egress | 3 GB/s to consumers | Reads should come from the OS page cache for recent data; sequential I/O everywhere. |
+| Retention | 7 days | 1 GB/s × 604,800 s × 3 replicas ≈ **1.8 PB** of disk. Tiered storage changes this sharply. |
+| Brokers | At ~100-200 MB/s of produce per broker, roughly 15-30 brokers, more for disk | Partitions spread across them; each broker leads some and follows others. |
+
+---
+
+## 2. API
+
+```text
+Producer:  send(topic, key?, value, headers) → (partition, offset)      batched, compressed, async
+Consumer:  subscribe(topics, group_id); poll() → records; commit(offsets) | seek(partition, offset)
+Admin:     create_topic(name, partitions, replication_factor, retention, cleanup: delete|compact)
+```
+
+Clients fetch cluster metadata (which broker leads which partition) and talk to leaders directly.
+
+---
+
+## 3. Storage on a broker
+
+```text
+/data/{topic}-{partition}/
+    00000000000000000000.log        segment: records appended in order
+    00000000000000000000.index      sparse offset → byte position
+    00000000000000000000.timeindex  timestamp → offset
+    00000000000003500000.log        next segment (rolled at 1 GB or 1 hour)
+```
+
+- Appends only, to the active segment. Reads are sequential from an offset.
+- **Retention** deletes whole old segments (cheap), never individual messages.
+- **Compaction** rewrites old segments keeping the last record per key (for changelog topics).
+- The OS page cache serves recent reads; zero-copy (`sendfile`) sends file bytes straight to the
+  socket. This is why a log broker can push GB/s on ordinary disks.
+
+---
+
+## 4. High-level design
+
+```text
+ Producers ──▶ partition leader ──replicate──▶ followers (other brokers, other zones)
+                    │
+ Consumers ◀── fetch from leader (or nearest replica) ── commit offsets to __offsets topic
+
+ ┌──────────────── Metadata quorum (Raft, 3-5 controller nodes) ────────────────┐
+ │ topics, partition → leader + in-sync replicas, broker liveness, configs       │
+ └───────────────────────────────────────────────────────────────────────────────┘
+ Group coordinator (a broker per group): membership, partition assignment, offsets
+ Tiered storage: closed segments copied to object storage; local disk keeps only recent ones
+```
+
+---
+
+## 5. Deep dives
+
+### 5.1 Partitioning and ordering
+
+- A topic is split into partitions; each is an independent log. Order is guaranteed **within a
+  partition only**.
+- The producer picks the partition by `hash(key) % partitions`, so all messages for one key (one
+  order, one user) are ordered. Messages without a key are spread for throughput.
+- Partition count caps consumer parallelism in a group (one consumer per partition at most).
+  Choose it from target throughput ÷ per-partition throughput, with room to grow, because adding
+  partitions later changes the key → partition mapping.
+
+### 5.2 Replication and acknowledgements
+
+- Each partition has a **leader** and followers on other brokers (in other zones). Followers fetch
+  from the leader. Followers that are caught up form the **in-sync replica set (ISR)**.
+- The **high watermark** is the highest offset replicated to all ISR members; consumers only see
+  messages below it, so they never read something that could disappear in a failover.
+- Producer `acks`:
+  - `acks=0`: fire and forget (at-most-once).
+  - `acks=1`: leader wrote it; lost if the leader dies before followers copy it.
+  - `acks=all` with `min.insync.replicas=2`: written by at least 2 replicas before the ack.
+    This is the durability setting for anything that matters.
+- **Leader election:** the controller (backed by a Raft quorum for metadata) watches broker
+  liveness and promotes an ISR member when a leader dies. Electing a replica outside the ISR
+  ("unclean") trades data loss for availability; keep it off by default.
+
+### 5.3 Consumer groups and offsets
+
+- The group coordinator assigns partitions to consumers in the group. When a member joins, leaves
+  or stops heartbeating, partitions are **rebalanced**. Cooperative (incremental) rebalancing moves
+  only the partitions that must move, instead of stopping the whole group.
+- Consumers commit offsets to an internal compacted topic. On restart they resume from the last
+  committed offset. Commit after processing (at-least-once), not before (at-most-once).
+- **Lag** (latest offset minus committed offset per partition) is the key health metric.
+
+### 5.4 Delivery guarantees
+
+| Guarantee | How |
+|---|---|
+| At-most-once | Commit offset before processing; `acks=0/1` |
+| At-least-once (default) | `acks=all`, retries, commit after processing; consumers must be idempotent |
+| Exactly-once (within the log) | **Idempotent producer** (producer id + per-partition sequence; leader drops duplicates) plus **transactions** that write output messages and consumer offsets atomically, read with `read_committed` |
+
+Exactly-once stops at the log's edge: writing to an external database still needs idempotent
+writes (upsert by key) or the outbox pattern.
+
+### 5.5 Log vs work queue
+
+A log is great for fan-out to many consumer groups, replay and ordering. A **work queue**
+(RabbitMQ, SQS) is better when each message is a task: per-message acks, a visibility timeout and
+redelivery, per-message retry counts, a dead-letter queue, priorities, and consumers that scale
+past the partition count. On a log you emulate this with retry topics and a DLQ topic; say which
+model the use case needs instead of forcing one.
+
+---
+
+## 6. Failure handling
+
+| Failure | What happens |
+|---|---|
+| Broker dies | Controller elects new leaders from the ISR in seconds; clients refresh metadata and retry; `acks=all` messages are safe |
+| Zone outage | Replicas placed across zones (rack awareness), so every partition keeps a leader candidate |
+| Slow follower | Drops out of the ISR; if the ISR shrinks below the minimum, `acks=all` writes fail rather than becoming unsafe |
+| Disk full | Retention by size as a backstop; per-tenant quotas; alerts long before |
+| Consumer crash | Rebalance; its partitions resume from committed offsets (some reprocessing) |
+| Metadata quorum loses a node | Raft keeps working with a majority |
+
+---
+
+## 7. Security and multi-tenancy
+
+- TLS everywhere; authentication (mTLS or SASL/OAuth); ACLs per topic and per consumer group.
+- **Quotas** on produce and fetch bytes per client so a runaway producer gets throttled, not the cluster.
+- Personal data in an immutable log: use compacted topics with tombstones for deletable data, or
+  encrypt per user and delete the key (crypto-shredding); keep retention short where possible.
+
+---
+
+## 8. Evolution
+
+| Phase | Build | Signal to move on |
+|---|---|---|
+| MVP | Single broker, segment files, consumer offsets | Throughput or durability limits |
+| Growth | Partitions across brokers, replication with ISR, controller, group coordinator | Disk cost, multi-tenant noise |
+| Scale | Zone-aware placement, idempotent producer and transactions, tiered storage, quotas, cross-region mirroring | |
+
+---
+
+## 9. What changes by level
+
+- **Mid:** topics, partitions, consumer groups, offsets.
+- **Senior:** ISR, high watermark, `acks` trade-offs, rebalancing, idempotent consumers, log vs queue.
+- **Staff:** disk and network sizing, exactly-once boundaries, tiered storage, unclean election
+  trade-off, quotas and multi-tenancy, deleting data from an immutable log.

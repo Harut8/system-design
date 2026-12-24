@@ -193,6 +193,35 @@ the core of it but not the whole question.
 
 ---
 
+## Scenario questions
+
+Senior and staff loops often skip "design X" and ask "how would you..." about a live system. Answer
+these as you would in an incident review: what you check first, what you change, and how you make
+it safe. The last column links where this site covers it.
+
+| Scenario | What a strong answer covers | Read |
+|---|---|---|
+| Traffic jumps 100× in minutes | Shed load at the edge before it reaches the database, keep the critical path working, queue what can wait, autoscale with warm capacity, and stop retries from multiplying the spike | [Load control](distributed-systems/34-adaptive-load-control-and-backpressure.md), [Ticketmaster waiting room](solutions/ticketmaster-design.md#52-surviving-the-on-sale-virtual-waiting-room) |
+| p99 latency keeps rising | Break it down by endpoint, dependency and host before guessing; look for queueing (utilization near saturation), GC pauses, lock waits, slow downstreams and retries; prove it with traces and profiles | [Debugging](distributed-systems/37-distributed-systems-debugging.md), [profiling](sre-observability/09-profiling.md) |
+| A downstream dependency goes down | Timeouts on every call, a circuit breaker, a fallback or degraded response, retry budgets, and bulkheads so one dependency cannot take every thread | [Resilience patterns](distributed-systems/33-resilience-patterns-circuit-breakers.md) |
+| Prevent cascading failures | Deadlines that shrink as requests travel, retries at one layer only, load shedding by priority, and limits on queue sizes | [Resilience patterns](distributed-systems/33-resilience-patterns-circuit-breakers.md), [load control](distributed-systems/34-adaptive-load-control-and-backpressure.md) |
+| Database contention | Find the hot rows or locks (lock wait stats, slow query log), shorten transactions, change the access pattern (queues, batching, sharded counters), and only then add hardware | [Latches and locks](databases/17-latches-and-locks-internals.md), [SQL performance](databases/15-sql-performance-deep-dive.md), [distributed counter](solutions/distributed-counter-design.md) |
+| Zero-downtime schema migration | Expand and contract: add new structure, dual write or backfill in batches, switch reads, then remove the old; never a long table lock | [SQL performance](databases/15-sql-performance-deep-dive.md), [job scheduler deep dive](solutions/job-scheduler-postgres-deep-dive.md) |
+| Split a database without downtime | Pick the split key, copy with change data capture, verify with shadow reads, cut over writes per tenant or shard with a short freeze, keep a rollback path | [Sharding](distributed-systems/10-sharding-and-consistent-hashing.md), [database design](solutions/database-design-best-practices.md) |
+| Rebalance a cluster or fix uneven data | Consistent hashing or many small partitions moved one at a time, throttled copying, and a fix for hot keys (salting, splitting) | [Sharding](distributed-systems/10-sharding-and-consistent-hashing.md) |
+| Database failover during active transactions | What the client sees (connection errors, unknown commit outcome), why idempotent retries matter, and synchronous vs asynchronous replicas (data loss window) | [Leader election](databases/16-failure-detection-and-leader-election.md), [replication](distributed-systems/04-replication-and-consistency.md) |
+| Prevent duplicate financial transactions | Idempotency keys end to end, unique constraints, a state machine with an "unknown" state, reconciliation against the provider | [Payment system](solutions/payment-system-design.md) |
+| Guarantee webhook delivery | Outbox, retries with backoff for days, signatures, per-endpoint queues so one slow customer cannot block others, a replay UI | [Sagas, outbox, idempotency](distributed-systems/06-distributed-transactions-sagas-outbox-idempotency.md), [notification system](solutions/notification-system-design.md) |
+| Move from synchronous to asynchronous processing | Accept and return 202, queue with an outbox, idempotent consumers, a status endpoint or callback, dead-letter queue and alerts on its size | [Sagas, outbox, idempotency](distributed-systems/06-distributed-transactions-sagas-outbox-idempotency.md), [Kafka](distributed-systems/07-kafka-and-event-streaming.md) |
+| Millions of delayed jobs | A time-indexed store (bucketed by due time), leases instead of locks, workers that pick due jobs in batches, and fairness between tenants | [Job scheduler](solutions/job-scheduler-postgres-deep-dive.md) |
+| Graceful shutdown of workers | Stop taking new work on SIGTERM, finish or hand back leased work, drain connections, and a deadline after which work is safely retried elsewhere | [Load control](distributed-systems/34-adaptive-load-control-and-backpressure.md), [sagas and idempotency](distributed-systems/06-distributed-transactions-sagas-outbox-idempotency.md) |
+| Monolith to microservices | Only split for a reason (team autonomy, scaling, isolation); start with a modular monolith, carve out one service behind a façade (strangler pattern), give it its own data, and accept the new failure modes | [Resilience patterns](distributed-systems/33-resilience-patterns-circuit-breakers.md), [API message patterns](solutions/api-message-patterns.md) |
+| A service uses too much memory or CPU | Measure first with a profiler, find the allocation or hot path, fix the algorithm or data layout before adding instances | [Profiling](sre-observability/09-profiling.md), [Python internals](python-mastery/README.md) |
+| Recover automatically from partial failures | Health checks that reflect real ability to serve, automatic replacement, idempotent retries, reconciliation loops that compare desired and actual state | [Disaster recovery](distributed-systems/38-disaster-recovery-backups-rpo-rto.md), [debugging](distributed-systems/37-distributed-systems-debugging.md) |
+| A region goes down | RPO and RTO targets, what replicates synchronously, how traffic moves (DNS, anycast), and how you practise failover | [Multi-region](distributed-systems/36-multi-region-active-active-and-geo-replication.md), [disaster recovery](distributed-systems/38-disaster-recovery-backups-rpo-rto.md) |
+
+---
+
 ## Sources
 
 Checked on 24 December 2026.
