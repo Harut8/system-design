@@ -1,6 +1,6 @@
 # System Design Tasks
 
-Twenty-one interview-style design problems. Each has a full reference solution in
+Thirty-six interview-style design problems. Each has a full reference solution in
 [`../solutions/`](../solutions/README.md) and ends with an **Interview Kit**: what to read first,
 curveballs an interviewer would throw, must-answer security and privacy questions, and a
 phased delivery plan.
@@ -9,6 +9,20 @@ phased delivery plan.
 
 | Task | Level | Time box | Core topics | Solution |
 |---|---|---|---|---|
+| [URL shortener](url-shortener.md) | Mid | 45 min | ID generation, read caching, redirects, abuse | [solution](../solutions/url-shortener-design.md) |
+| [Ticket booking (Ticketmaster)](ticketmaster.md) | Mid–Senior | 45 min | Contention, holds with expiry, waiting room, payment saga | [solution](../solutions/ticketmaster-design.md) |
+| [Chat (WhatsApp)](whatsapp-chat.md) | Mid–Senior | 45 min | WebSocket, routing to connections, ordering, E2EE | [solution](../solutions/whatsapp-chat-design.md) |
+| [File sync (Dropbox)](dropbox.md) | Mid–Senior | 45 min | Presigned uploads, chunking, dedup, sync cursors | [solution](../solutions/dropbox-design.md) |
+| [Notification system](notification-system.md) | Mid–Senior | 45 min | Priorities, provider limits and failover, preferences | [solution](../solutions/notification-system-design.md) |
+| [Game leaderboard](leaderboard.md) | Mid–Senior | 45 min | Sorted sets, ranks across shards, periodic boards | [solution](../solutions/leaderboard-design.md) |
+| [Ride hailing (Uber)](uber.md) | Senior | 45 min | Geospatial index, matching, double dispatch | [solution](../solutions/uber-design.md) |
+| [Video platform (YouTube)](youtube.md) | Senior | 45 min | Resumable upload, transcoding, adaptive streaming, CDN | [solution](../solutions/youtube-design.md) |
+| [Web crawler](web-crawler.md) | Senior | 45 min | Frontier, politeness, dedup, traps | [solution](../solutions/web-crawler-design.md) |
+| [Top-K trending](top-k.md) | Senior | 45 min | Sliding windows, sketches, merging partial top-K | [solution](../solutions/top-k-design.md) |
+| [Online judge (LeetCode)](leetcode.md) | Senior | 45 min | Sandboxing untrusted code, bursty queues | [solution](../solutions/leetcode-design.md) |
+| [Collaborative editor (Google Docs)](google-docs.md) | Senior–Staff | 45 min | OT vs CRDT, one owner per document, op log | [solution](../solutions/google-docs-design.md) |
+| [Payment system](payment-system.md) | Senior–Staff | 45 min | Idempotency, state machine, double-entry ledger, reconciliation | [solution](../solutions/payment-system-design.md) |
+| [Ad click aggregator](ad-click-aggregator.md) | Senior–Staff | 45 min | Event time, exactly-once counts, hot keys, reconciliation | [solution](../solutions/ad-click-aggregator-design.md) |
 | [Distributed counter](distributed-counter.md) | Mid | 45 min | Hot keys, idempotency, write aggregation, caching | [solution](../solutions/distributed-counter-design.md) |
 | [Instagram feed](instagram-feed.md) | Mid | 45 min | Fan-out on write vs. read, caching, ranking | [solution](../solutions/instagram-feed-design.md) |
 | [Twitter search](twitter-search.md) | Mid–Senior | 45 min | Inverted index, real-time ingestion, visibility filtering | [solution](../solutions/twitter-search-design.md) |
@@ -25,15 +39,18 @@ phased delivery plan.
 | [Workflow orchestration](workflow-orchestration.md) | Staff | 60 min | Event sourcing, deterministic replay, sharding | [solution](../solutions/workflow-orchestration-design.md) |
 | [RAG platform](rag-platform.md) | Senior–Staff | 60 min | Hybrid retrieval, ACLs, evaluation, injection | [solution](../solutions/rag-platform-design.md) |
 | [AI search engine](ai-search-engine.md) | Staff | 60 min | Crawling, index tiers, ranking, answer generation | [solution](../solutions/ai-search-engine-design.md) |
+| [LLM chat assistant (Design ChatGPT)](chatgpt.md) | Senior–Staff | 45–60 min | Token streaming, GPU scheduling, tier fairness, context cost | [solution](../solutions/chatgpt-design.md) |
 | [LLM gateway](llm-gateway.md) | Senior | 45 min | Provider routing, fallbacks, token budgets | [solution](../solutions/llm-gateway-design.md) |
 | [Agent orchestration](agent-orchestration.md) | Staff | 60 min | Planning, durable runs, human oversight | [solution](../solutions/agent-orchestration-design.md) |
 | [AI agent platform](ai-agent-platform.md) | Staff | 60 min | Multi-team platform, credentials, evals | [solution](../solutions/ai-agent-platform-design.md) |
 | [Tool platform](tool-platform.md) | Staff | 60 min | Tool registry, sandboxes, on-behalf-of auth | [solution](../solutions/tool-platform-design.md) |
 | [AI observability & evaluation](ai-observability-evaluation.md) | Senior–Staff | 60 min | Tracing, LLM judges, sampling, privacy | [solution](../solutions/ai-observability-evaluation-design.md) |
 
-**Suggested order:** counter → feed → rate limiter → job scheduler → key-value store for the
-distributed-systems core. Then feature store → recommendation → inference for ML. Then LLM
-gateway → RAG → tool platform → agent orchestration for AI systems.
+**Suggested order:** URL shortener → Ticketmaster → WhatsApp → Dropbox → Uber cover the patterns
+asked most often (contention, real-time, large files, geospatial). Then counter → feed → rate
+limiter → job scheduler → key-value store for the distributed-systems core, and ad click aggregator
+→ top-K → payment system for data correctness. Then feature store → recommendation → inference for ML. Then LLM
+gateway → Design ChatGPT → RAG → tool platform → agent orchestration for AI systems.
 
 ## How to practice
 

@@ -2,7 +2,7 @@
 description: >-
   Free system design notes from the internals up: CPython, database storage
   engines, distributed systems, Kubernetes, SRE and GPU observability, and RAG,
-  with hands-on labs and 21 worked design problems.
+  with hands-on labs and 36 worked design problems.
 ---
 
 # System Design Notes

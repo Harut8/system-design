@@ -25,7 +25,7 @@ your p99 alert pages at 3 a.m. for nothing.
 
 - **240+ chapters across 9 tracks**, from CPU caches to RAG evaluation, written from primary sources (papers, source code, RFCs)
 - **Labs for every track**: predict a number, measure it on your laptop with Docker, then break something on purpose
-- **21 design problems** with full solutions, and **reference implementations at four scales** (10k → 100k → 1m → 10m)
+- **36 design problems** with full solutions, and **reference implementations at four scales** (10k → 100k → 1m → 10m)
 - Spaced-repetition questions at the end of each lab section (redo after a day, a week, a month)
 
 ## Start here
@@ -54,7 +54,7 @@ your p99 alert pages at 3 a.m. for nothing.
 | [`gpu-observability/`](gpu-observability/README.md) | DCGM internals, GPU cluster telemetry, utilization efficiency, failure detection, LLM inference and training observability | 23 |
 | [`ai-rag/`](ai-rag/README.md) | Embeddings, chunking, vector indexes, hybrid retrieval and reranking, evaluation methodology, agents and orchestration, plus labs | 21 + labs |
 | [`identity/`](identity/README.md) | AuthN/AuthZ end to end: passwords and passkeys, sessions, JWT/JWKS, OAuth 2.x and PKCE, OIDC, `.well-known` discovery, hardening (PAR, DPoP, token exchange, FAPI), credential and token storage, SAML/SCIM, RBAC/ReBAC/policy engines, workload identity (mTLS, SPIFFE), MCP and A2A authorization, agent identity, registries and gateways, human-in-the-loop, Okta/Auth0/Entra/Keycloak mapped to protocols | 19 + labs |
-| [`tasks/`](tasks/README.md) · [`solutions/`](solutions/README.md) | 21 interview-style design problems, Mid to Staff level, each with a full solution and an interview kit | 21 |
+| [`tasks/`](tasks/README.md) · [`solutions/`](solutions/README.md) | 36 interview-style design problems, Mid to Staff level, each with a full solution and an interview kit | 36 |
 | [`implementation/`](implementation/) | Runnable reference implementations of the same design at 10k, 100k, 1m and 10m scale (FastAPI, Postgres, Redis, Docker Compose) | 4 designs |
 | [`primitives/`](primitives/README.md) | The reusable decisions extracted from the worked solutions, so the next design costs less than the last | — |
 | [`INTERVIEW-PREP.md`](INTERVIEW-PREP.md) | How interviews work in 2026, what each level is judged on, a study order, and a question bank marked with what this site covers | — |

@@ -50,8 +50,7 @@ The [scoring rubric](tasks/README.md#scoring-rubric) turns these into seven scor
 
 ## Learning path
 
-Follow the steps in order. Each links the chapters on this site that cover it; gaps are marked
-**not on the site yet**.
+Follow the steps in order. Each links the chapters and worked problems on this site that cover it.
 
 ### 1. The framework and the numbers (day 1)
 
@@ -80,16 +79,16 @@ cannot explain yet, then move on.
 |---|---|---|
 | Scaling reads | [Caching](distributed-systems/08-caching-strategies-and-patterns.md), [Instagram feed](tasks/instagram-feed.md) | Feeds, profiles, URL shortener |
 | Scaling writes, hot keys | [Sharding](distributed-systems/10-sharding-and-consistent-hashing.md), [distributed counter](tasks/distributed-counter.md) | Likes, metrics, leaderboards |
-| Contention (many buyers, one seat) | [Transactions](databases/05-transactions-and-concurrency.md), [locks and fencing](distributed-systems/03-consensus-raft-and-distributed-locking.md). No worked problem yet | Ticketmaster, flash sale, auction, Uber matching |
+| Contention (many buyers, one seat) | [Transactions](databases/05-transactions-and-concurrency.md), [locks and fencing](distributed-systems/03-consensus-raft-and-distributed-locking.md), worked in [Ticketmaster](tasks/ticketmaster.md) | Ticketmaster, flash sale, auction, Uber matching |
 | Multi-step processes | [Sagas, outbox, idempotency](distributed-systems/06-distributed-transactions-sagas-outbox-idempotency.md), [workflow orchestration](tasks/workflow-orchestration.md) | Payments, orders, onboarding |
 | Long-running jobs | [Job scheduler](tasks/job-scheduler.md), [DAG orchestration](tasks/dag-pipeline-orchestration.md) | Video processing, reports, LeetCode judging |
-| Real-time updates to clients | WebSocket section of [networking](distributed-systems/17-networking-protocols-and-communication.md). **Not on the site yet:** SSE vs long polling, routing messages to the server that holds a connection, presence | Chat, live comments, online chess, notifications |
-| Large files (blobs) | **Not on the site yet:** presigned URLs, multipart and resumable upload, chunked sync, CDN delivery | Dropbox, YouTube, Instagram uploads |
-| Geospatial search | A paragraph on Redis GEO in [in-memory databases](databases/10-in-memory-databases.md). **Not on the site yet:** geohash, quadtree, S2/H3 and how to pick | Uber, Yelp, Tinder, delivery |
-| Counting and top-K at scale | [Stream processing](distributed-systems/22-stream-processing-flink-watermarks-eos.md), [distributed counter](tasks/distributed-counter.md) | Ad click aggregator, top-K songs, trending |
+| Real-time updates to clients | WebSocket section of [networking](distributed-systems/17-networking-protocols-and-communication.md); polling vs SSE vs WebSocket, routing to the server holding a connection, and presence in [WhatsApp](solutions/whatsapp-chat-design.md#2-transport-and-api) | Chat, live comments, online chess, notifications |
+| Large files (blobs) | Presigned URLs, multipart and resumable upload, chunking and sync in [Dropbox](tasks/dropbox.md); transcoding and CDN delivery in [YouTube](tasks/youtube.md) | Dropbox, YouTube, Instagram uploads |
+| Geospatial search | Geohash vs quadtree vs S2/H3 compared in [Uber](solutions/uber-design.md#51-indexing-moving-points); Redis GEO in [in-memory databases](databases/10-in-memory-databases.md) | Uber, Yelp, Tinder, delivery |
+| Counting and top-K at scale | [Stream processing](distributed-systems/22-stream-processing-flink-watermarks-eos.md), [ad click aggregator](tasks/ad-click-aggregator.md), [top-K](tasks/top-k.md) | Ad click aggregator, top-K songs, trending |
 | Search | [Twitter search](tasks/twitter-search.md) | Post search, typeahead |
 | Rate limiting and overload | [Rate limiter](tasks/api-gateway-rate-limiter.md), [resilience](distributed-systems/33-resilience-patterns-circuit-breakers.md), [load control](distributed-systems/34-adaptive-load-control-and-backpressure.md) | Any public API, flash sale |
-| Collaborative editing | CRDTs in [multi-region](distributed-systems/36-multi-region-active-active-and-geo-replication.md). **Not on the site yet:** operational transformation and a worked editor | Google Docs, whiteboards |
+| Collaborative editing | OT vs CRDT in [Google Docs](tasks/google-docs.md); CRDTs in [multi-region](distributed-systems/36-multi-region-active-active-and-geo-replication.md) | Google Docs, whiteboards |
 
 ### 4. Key technologies, two minutes each (week 3)
 
@@ -144,34 +143,34 @@ the core of it but not the whole question.
 
 | Question | Main patterns | On this site |
 |---|---|---|
-| URL shortener (Bitly) | ID generation, read scaling | Not yet |
-| Dropbox / file sync | Blobs, chunking, sync | Not yet |
-| Yelp / nearby places | Geospatial | Not yet |
-| Local delivery | Geospatial, inventory | Not yet |
-| Ticketmaster / ticket booking | Contention, reservations with a timeout | Not yet |
-| Flash sale | Contention, overload | Not yet |
-| Online auction | Contention, real-time | Not yet |
+| URL shortener (Bitly) | ID generation, read scaling | [Yes](tasks/url-shortener.md) |
+| Dropbox / file sync | Blobs, chunking, sync | [Yes](tasks/dropbox.md) |
+| Yelp / nearby places | Geospatial | Partly: geo index in [Uber](tasks/uber.md) |
+| Local delivery | Geospatial, inventory | Partly: [Uber](tasks/uber.md) |
+| Ticketmaster / ticket booking | Contention, reservations with a timeout | [Yes](tasks/ticketmaster.md) |
+| Flash sale | Contention, overload | Partly: [Ticketmaster](tasks/ticketmaster.md) (waiting room, holds) |
+| Online auction | Contention, real-time | Partly: [Ticketmaster](tasks/ticketmaster.md), [WhatsApp](tasks/whatsapp-chat.md) |
 | Instagram / news feed | Fan-out, caching | [Yes](tasks/instagram-feed.md) |
-| Tinder | Geospatial, matching | Not yet |
-| LeetCode / online judge | Sandboxed code execution, queues | Not yet |
-| WhatsApp / chat | Real-time, delivery guarantees, presence | Not yet |
-| Live comments | Real-time fan-out | Not yet |
-| Notification system | Fan-out, push providers, preferences | Not yet |
+| Tinder | Geospatial, matching | Partly: [Uber](tasks/uber.md) |
+| LeetCode / online judge | Sandboxed code execution, queues | [Yes](tasks/leetcode.md) |
+| WhatsApp / chat | Real-time, delivery guarantees, presence | [Yes](tasks/whatsapp-chat.md) |
+| Live comments | Real-time fan-out | Partly: [WhatsApp](tasks/whatsapp-chat.md) |
+| Notification system | Fan-out, push providers, preferences | [Yes](tasks/notification-system.md) |
 | Distributed cache | Sharding, eviction, replication | Partly: [key-value store](tasks/key-value-store.md) |
 | Rate limiter | Token bucket, distributed limits | [Yes](tasks/api-gateway-rate-limiter.md) |
 | Job scheduler | Leases, retries, fairness | [Yes](tasks/job-scheduler.md) |
-| YouTube | Blobs, transcoding, CDN | Not yet |
-| Top-K songs / videos | Stream aggregation, sketches | Not yet |
-| Game leaderboard | Sorted sets, sharded ranking | Not yet |
-| Ad click aggregator | Stream processing, exactly-once counts, reconciliation | Partly: [distributed counter](tasks/distributed-counter.md) |
+| YouTube | Blobs, transcoding, CDN | [Yes](tasks/youtube.md) |
+| Top-K songs / videos | Stream aggregation, sketches | [Yes](tasks/top-k.md) |
+| Game leaderboard | Sorted sets, sharded ranking | [Yes](tasks/leaderboard.md) |
+| Ad click aggregator | Stream processing, exactly-once counts, reconciliation | [Yes](tasks/ad-click-aggregator.md) |
 | Metrics monitoring | Time-series ingest and query | Partly: [SRE track](sre-observability/ROADMAP.md), no task |
-| Uber | Geospatial, matching, contention | Not yet |
+| Uber | Geospatial, matching, contention | [Yes](tasks/uber.md) |
 | Robinhood / trading | Order flow, market data | [Yes](tasks/ibkr-trading-platform.md) |
-| Google Docs | OT or CRDT, real-time | Not yet |
-| Web crawler | Frontier, politeness, dedup | Partly: [AI search engine](tasks/ai-search-engine.md) |
+| Google Docs | OT or CRDT, real-time | [Yes](tasks/google-docs.md) |
+| Web crawler | Frontier, politeness, dedup | [Yes](tasks/web-crawler.md) |
 | Post search | Inverted index, real-time ingest | [Yes](tasks/twitter-search.md) |
-| Payment system | Idempotency, ledger, reconciliation | Not yet |
-| Online chess | Real-time, game state | Not yet |
+| Payment system | Idempotency, ledger, reconciliation | [Yes](tasks/payment-system.md) |
+| Online chess | Real-time, game state | Partly: [WhatsApp](tasks/whatsapp-chat.md) (connections), [Google Docs](tasks/google-docs.md) (one owner per session) |
 | Price tracker, news aggregator, Strava | Scheduled crawling, feeds, geo | Not yet |
 | Distributed counter, key-value store, feature store, DAG and workflow orchestration | | [Yes](tasks/README.md) |
 
@@ -179,7 +178,7 @@ the core of it but not the whole question.
 
 | Question | Main patterns | On this site |
 |---|---|---|
-| Design ChatGPT (the chat product) | Token streaming, reconnects, GPU scheduling, per-tier fairness, long-conversation cost | Partly: [LLM gateway](tasks/llm-gateway.md), [ML inference platform](tasks/ml-inference-platform.md) |
+| Design ChatGPT (the chat product) | Token streaming, reconnects, GPU scheduling, per-tier fairness, long-conversation cost | [Yes](tasks/chatgpt.md) |
 | LLM inference API and request batching | Continuous batching, KV cache, GPU utilisation | [Yes](tasks/ml-inference-platform.md) |
 | Distribute 500 GB of model weights to 1,000 GPU workers | Bandwidth lower bounds, peer-to-peer fan-out | Not yet |
 | Prompt playground | Saved prompts, edit conflicts, revocable share links | Not yet |

@@ -10,6 +10,20 @@ main sections (auth, tenancy, guardrails).
 
 | Area | Solution | Task |
 |---|---|---|
+| Classic product | [URL shortener](url-shortener-design.md) | [task](../tasks/url-shortener.md) |
+| | [Ticket booking (Ticketmaster)](ticketmaster-design.md) | [task](../tasks/ticketmaster.md) |
+| | [Chat (WhatsApp)](whatsapp-chat-design.md) | [task](../tasks/whatsapp-chat.md) |
+| | [File sync (Dropbox)](dropbox-design.md) | [task](../tasks/dropbox.md) |
+| | [Ride hailing (Uber)](uber-design.md) | [task](../tasks/uber.md) |
+| | [Video platform (YouTube)](youtube-design.md) | [task](../tasks/youtube.md) |
+| | [Collaborative editor (Google Docs)](google-docs-design.md) | [task](../tasks/google-docs.md) |
+| | [Notification system](notification-system-design.md) | [task](../tasks/notification-system.md) |
+| | [Web crawler](web-crawler-design.md) | [task](../tasks/web-crawler.md) |
+| | [Game leaderboard](leaderboard-design.md) | [task](../tasks/leaderboard.md) |
+| | [Online judge (LeetCode)](leetcode-design.md) | [task](../tasks/leetcode.md) |
+| Data and money | [Payment system](payment-system-design.md) | [task](../tasks/payment-system.md) |
+| | [Ad click aggregator](ad-click-aggregator-design.md) | [task](../tasks/ad-click-aggregator.md) |
+| | [Top-K trending](top-k-design.md) | [task](../tasks/top-k.md) |
 | Distributed systems | [Distributed counter](distributed-counter-design.md) 🔒 | [task](../tasks/distributed-counter.md) |
 | | [Instagram feed](instagram-feed-design.md) | [task](../tasks/instagram-feed.md) |
 | | [Twitter search](twitter-search-design.md) 🔒 | [task](../tasks/twitter-search.md) |
@@ -24,7 +38,8 @@ main sections (auth, tenancy, guardrails).
 | | [Recommendation system](recommendation-system-design.md) 🔒 | [task](../tasks/recommendation-system.md) |
 | | [ML inference platform](ml-inference-platform-design.md) 🔒 | [task](../tasks/ml-inference-platform.md) |
 | | [Parallel ML training](parallel-ml-training-design.md) 🔒 | [task](../tasks/parallel-ml-training.md) |
-| AI / LLM systems | [LLM gateway](llm-gateway-design.md) | [task](../tasks/llm-gateway.md) |
+| AI / LLM systems | [LLM chat assistant (Design ChatGPT)](chatgpt-design.md) | [task](../tasks/chatgpt.md) |
+| | [LLM gateway](llm-gateway-design.md) | [task](../tasks/llm-gateway.md) |
 | | [RAG platform](rag-platform-design.md) | [task](../tasks/rag-platform.md) |
 | | [AI search engine](ai-search-engine-design.md) 🔒 | [task](../tasks/ai-search-engine.md) |
 | | [Agent orchestration](agent-orchestration-design.md) | [task](../tasks/agent-orchestration.md) |
