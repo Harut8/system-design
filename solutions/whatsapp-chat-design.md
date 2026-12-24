@@ -1,0 +1,228 @@
+# Chat and Messaging (WhatsApp): Design Document
+
+An interview-length design for the [chat task](../tasks/whatsapp-chat.md). The pattern under
+test is **real-time delivery to clients**: long-lived connections, routing to the right
+connection, and delivery guarantees across flaky mobile networks.
+
+---
+
+## 1. Requirements and the numbers that matter
+
+| Number | Value | What it decides |
+|---|---|---|
+| Concurrent connections | 200M | Connection gateways are their own tier. At a conservative 500K connections per tuned server, that is ~400 gateway servers per peak, plus headroom. |
+| Messages | 20B/day ≈ 230K/s average, ~700K/s peak | The message store must take ~1M writes/s including receipts. A wide-column store partitioned by conversation fits. |
+| Fan-out | Average group ~10 members, max 1,000 | Delivery work is several times the send rate. |
+| Message size | ~1 KB ciphertext + metadata | 20 TB/day if kept forever; keep undelivered messages only, or a bounded history (see §5.4). |
+
+Two properties to state up front: **at-least-once delivery with client-side dedup**, and **one
+order per conversation**.
+
+---
+
+## 2. Transport and API
+
+### Choosing the transport
+
+| Option | Direction | Good for | Problems here |
+|---|---|---|---|
+| Short polling | Client asks every N seconds | Simple dashboards | Wasteful, slow, drains batteries |
+| Long polling | Server holds the request until there is data | Fallback when nothing else works | A new request after every message; awkward for high message rates |
+| Server-Sent Events | Server → client only, over HTTP | Feeds, live comments, seat maps, token streaming | Client → server needs separate requests; fine for many apps, not ideal for chat |
+| **WebSocket** | Both ways on one TCP connection | Chat, games, collaborative editing | Stateful servers; needs explicit heartbeats and reconnect logic |
+| MQTT over TCP/WebSocket | Both ways, small binary frames | Mobile chat on weak networks | Another protocol to run |
+
+**Choice: WebSocket** (or a custom binary protocol over TCP/TLS for the mobile apps). Chat sends
+and receives at high rates in both directions, and one connection per device keeps the battery
+and data cost low.
+
+### Frames on the connection
+
+```text
+client → server
+  SEND   {client_msg_id, conversation_id, ciphertext_per_device[], media_ref?}
+  ACK    {conversation_id, up_to_seq}               "I have stored everything up to seq"
+  READ   {conversation_id, up_to_seq}
+  SYNC   {cursors: {conversation_id: last_seq}}     on reconnect
+  PING
+server → client
+  SENT   {client_msg_id, conversation_id, seq}      the server has durably stored it
+  MSG    {conversation_id, seq, sender, ciphertext, sent_at}
+  RECEIPT{conversation_id, user, delivered_up_to, read_up_to}
+  PONG
+```
+
+HTTP for everything else: `POST /media/uploads` (returns a presigned URL), `GET /conversations`,
+key management endpoints.
+
+---
+
+## 3. Data model
+
+```text
+conversations        (conversation_id PK, type, created_at)
+members              (conversation_id, user_id, role, joined_seq)        PK (conversation_id, user_id)
+messages             PARTITION (conversation_id, bucket) CLUSTER seq DESC
+                     {seq, sender_id, client_msg_id, sent_at, payload_by_device(map<device_id, blob>), media_ref}
+device_cursors       (user_id, device_id, conversation_id) → delivered_seq, read_seq
+user_conversations   (user_id) → list of conversation_id ordered by last activity     the chat list
+sessions (Redis)     device_id → gateway_id, TTL 2 min, refreshed by heartbeats
+```
+
+- `bucket` bounds partition size (for example one bucket per 100K messages or per month).
+- `client_msg_id` (UUID generated on the phone) is how retries are deduplicated.
+- `payload_by_device` holds one ciphertext per recipient device because of end-to-end encryption
+  (see §5.4). For big groups, use a sender key so the payload is encrypted once.
+
+---
+
+## 4. High-level design
+
+```text
+ Phone ══WebSocket══▶ ┌──────────────┐   SEND    ┌─────────────────┐  write   ┌───────────────┐
+                      │ Chat gateway │──────────▶│ Message service │─────────▶│ Message store │
+ Phone ◀═════════════ │ (stateful,   │           │ (per-conversation│         │ (wide-column) │
+                      │ 500K conns)  │◀──────────│  sequencer)      │         └───────────────┘
+                      └──────┬───────┘  deliver  └────────┬────────┘
+                             │ register device→gateway    │ look up recipients' gateways
+                             ▼                            ▼
+                      ┌──────────────┐            ┌────────────────┐     offline    ┌──────────┐
+                      │ Session      │◀───────────│ Delivery router│──────────────▶│ Push svc │→ APNs/FCM
+                      │ registry     │            └────────────────┘                └──────────┘
+                      │ (Redis)      │
+                      └──────────────┘
+  Media: phone ──presigned PUT──▶ object storage ──▶ CDN ; message carries only the media reference + key
+```
+
+Gateways keep connections and nothing else. Everything durable lives behind them, so a gateway
+can die without losing data.
+
+---
+
+## 5. Deep dives
+
+### 5.1 Holding 200M connections
+
+- **Per server:** tune file descriptor limits, small per-connection buffers, an event loop
+  runtime (Erlang/BEAM, Go, Netty, Rust). Memory per idle connection is the budget: at ~20 KB,
+  500K connections need ~10 GB.
+- **Heartbeats:** the client pings every ~30 s (mobile networks silently drop idle connections
+  behind NAT). The server closes connections that miss two heartbeats and lets the session entry
+  expire.
+- **Load balancing:** an L4 load balancer spreads new connections by least-connections. Because
+  connections last hours, balancing happens only at connect time, so deploys and new servers need
+  deliberate **draining**: a gateway being replaced sends a "reconnect elsewhere" frame to small
+  batches of clients over minutes, not all at once.
+
+### 5.2 Routing a message to the recipient's gateway
+
+Three options:
+
+| Option | How | Trade-off |
+|---|---|---|
+| **Session registry** (chosen) | Gateways write `device → gateway` to Redis on connect. The delivery router looks it up and sends directly to that gateway over RPC. | One lookup per recipient device; registry must be fast and partitioned. Stale entries expire by TTL. |
+| Pub/sub per user | Gateways subscribe to a channel per connected user; senders publish to it | Simple, but hundreds of millions of channels and subscription churn on every reconnect |
+| Consistent hashing of users to gateways | A user always connects to "their" gateway | No lookup, but rebalancing on gateway changes moves many users at once |
+
+With the registry, a delivery is: store → look up each recipient device → send `MSG` to its
+gateway → if no session, mark for push notification.
+
+### 5.3 Ordering, delivery guarantees, dedup
+
+- **Ordering:** each conversation has one sequencer at a time. The message service owns
+  conversations by hashing `conversation_id` to a partition (for example a Kafka partition or a
+  shard of the service with a lease). Within that partition, it assigns `seq = last_seq + 1` and
+  writes the message. Every device sorts by `seq`, so all devices show the same order.
+- **Send path is idempotent:** the phone sends `client_msg_id`. If it retries after a timeout, the
+  service finds the existing `(conversation_id, client_msg_id)` and returns the same `seq`. The
+  sender's single grey tick means "durably stored".
+- **At-least-once delivery:** the gateway pushes `MSG`; the device `ACK`s up to a seq; the server
+  advances `device_cursors.delivered_seq`. Anything above the cursor is re-sent on reconnect. The
+  device drops duplicates by `seq`.
+- **Offline sync:** on reconnect the device sends its cursors; the server streams the gap in pages
+  (newest conversations first). Three weeks offline means a paginated catch-up, never a single burst.
+- **Receipts** are just more small messages, aggregated: "delivered up to seq N" instead of one
+  receipt per message.
+
+### 5.4 Groups, multi-device and end-to-end encryption
+
+- **Small groups (up to ~1,000):** fan-out on write. The message is stored once in the conversation
+  partition; delivery fans out to each member's devices. Members not online get it through sync.
+- **End-to-end encryption:** each device has its own key pair. For one-to-one chats the sender
+  encrypts the message once per recipient device (and for its own other devices). For groups,
+  a **sender key** shared with members through pairwise channels lets the sender encrypt once,
+  and the server distributes one ciphertext. Rotating the sender key when someone leaves is what
+  keeps a removed member from reading new messages.
+- **What the server sees:** who talks to whom and when, message sizes, and group membership. It
+  cannot read content. Say this out loud; it shapes retention and abuse handling.
+- **Retention:** the server keeps messages until every device has acked them (plus a short buffer),
+  then deletes them. History on a new device is transferred from an existing device, because the
+  server cannot decrypt old messages for it.
+
+### 5.5 Media
+
+The phone encrypts the file with a random key, uploads the ciphertext straight to object storage
+with a presigned URL, and sends a normal message containing the object reference and the key.
+Recipients download from the CDN and decrypt locally. Gateways and the message store never carry
+large payloads.
+
+---
+
+## 6. Failure handling
+
+| Failure | What happens |
+|---|---|
+| Gateway with 1M connections dies | Clients reconnect with exponential backoff and **full jitter** to other gateways; gateways cap new-connection rate and shed with "retry in N seconds" so the herd does not take down the next one. Clients `SYNC` from their cursors; nothing is lost because nothing durable lived on the gateway. |
+| Session registry partition lost | Entries rebuild as clients heartbeat; meanwhile deliveries fall back to push notifications and sync on next open. |
+| Message store slow | Sends queue in the message service with a bounded buffer; past it, gateways reply "retry" and the phone keeps the message pending (single clock icon). |
+| Push provider outage | Messages still wait in the store; users get them when they open the app. |
+| Region outage | Users have a home region for their conversations. Failover promotes the replica region; a few seconds of recent messages may need client resend, which dedup by `client_msg_id` makes safe. |
+
+---
+
+## 7. Security and abuse
+
+- End-to-end encryption by default; keys never leave devices. Key change warnings protect against
+  a server-side man in the middle.
+- Abuse without reading content: rate limits on new conversations, forwarding limits on viral
+  messages (a "forwarded many times" counter travels with the message), user reports that include
+  the reported messages decrypted on the reporter's device, and metadata-based spam scoring.
+- Gateways authenticate devices with device-bound tokens; a stolen token is useless without the
+  device's private key for E2EE.
+- Metadata minimization: short retention for delivery logs; contact discovery through hashed or
+  private set intersection methods where possible.
+
+---
+
+## 8. Evolution
+
+| Phase | What to build | Signal to move on |
+|---|---|---|
+| MVP | WebSocket servers, Postgres messages table with per-conversation seq, Redis session map, push notifications | One Postgres cannot take the write rate |
+| Growth | Wide-column message store, per-device cursors, media via presigned URLs, receipts aggregation | Millions of concurrent connections, deploys start hurting |
+| Scale | Dedicated gateway tier with draining, per-conversation sequencers on partitioned logs, multi-region home regions, E2EE multi-device | |
+
+What not to build yet: server-side search (incompatible with E2EE), a custom transport protocol
+before WebSocket stops being enough.
+
+---
+
+## 9. What changes by level
+
+- **Mid:** chooses WebSocket with reasons, stores messages, explains online vs offline delivery.
+- **Senior:** session registry routing, per-conversation ordering, idempotent sends, cursor-based
+  sync, push notifications, reconnect storms.
+- **Staff:** connection-tier capacity and draining, E2EE implications for retention, multi-device
+  and abuse handling, multi-region home placement, and when a group stops being a chat.
+
+---
+
+## 10. Trade-offs at a glance
+
+| Decision | Chosen | Given up | Flips when |
+|---|---|---|---|
+| Transport | WebSocket | Stateless servers | Updates are one-way only (use SSE) |
+| Routing | Session registry lookup | One extra hop | Very low scale, where pub/sub is simpler |
+| Delivery | At-least-once + dedup by seq | Exactly-once on the wire | Never; exactly-once is achieved at the client |
+| Order | One sequencer per conversation | Throughput of one hot conversation | A broadcast channel with millions of members |
+| Storage | Keep until all devices ack | Server-side history | Product wants cloud history (then encrypted backups) |
