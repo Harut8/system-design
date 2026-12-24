@@ -10,9 +10,10 @@ contest spikes, and results pushed back to a waiting user.
 
 | Number | Value | What it decides |
 |---|---|---|
-| Contest submissions | 1M in 90 min ≈ 185/s average, ~1,000/s in the first and last minutes | The judge fleet is sized for the burst, not the average. |
+| Contest start | 100K users open the statements at t=0 | A read spike, not a judging spike: statements are published at start time and served from CDN/cache. |
+| Contest submissions | 1M in 90 min ≈ 185/s average; peaks of ~1,000/s once the easy problem is solved (first ~10 min) and in the last minutes | The judge fleet is sized for the burst, not the average. |
 | Time per submission | ~2 s of CPU across all hidden tests (limits are per test) | At 1,000/s × 2 s, ~2,000 sandboxes busy at once, say ~2,500 cores with headroom. |
-| Normal load | 1M/day ≈ 12/s | The fleet scales down 50× between contests; contests are scheduled, so scaling up can happen ahead of time. |
+| Normal load | 1M/day ≈ 12/s | The fleet scales down ~15× from the contest average (~80× from the peak) between contests; contests are scheduled, so scaling up can happen ahead of time. |
 | Results latency | < 15 s in contests | Queue wait must stay short; priority for contest submissions. |
 
 ---
@@ -51,8 +52,8 @@ contest_scores Redis sorted set per contest + durable table (user, solved, penal
     │                                               ┌──────────────────────────────────┐
     └───────── status events ◀── Redis pub/sub ◀────│ Judge workers (autoscaled)       │
                                                     │  pull job → pick warm sandbox    │
-                                                    │  compile → run each test with    │
-                                                    │  limits → compare → verdict      │
+                                                    │  compile in sandbox → stream     │
+                                                    │  each input in → check outside   │
                                                     └──────────────┬───────────────────┘
                                                                    │ verdict
                                                                    ▼
@@ -74,17 +75,25 @@ Treat every submission as hostile. Layers:
 | **gVisor** | A user-space kernel intercepts syscalls; host kernel exposure is small | Some syscall overhead; a few runtimes behave differently |
 | **MicroVM (Firecracker)** | Hardware virtualization boundary per sandbox, boots in ~100-200 ms | More memory per sandbox; needs pooling |
 
-**Choice:** gVisor or Firecracker microVMs, with seccomp, no network namespace, read-only base
-image per language, a small writable tmpfs, and these limits per test:
+**Choice:** gVisor or Firecracker microVMs, with seccomp, an empty network namespace (loopback
+only; for Firecracker, no virtio-net device at all), read-only base image per language, a small writable tmpfs, and these limits per test:
 
 - **CPU time** (measured, not wall clock) and a wall-clock backstop,
 - **memory** (cgroup memory limit; OOM is a memory-limit verdict),
 - **process count** (cgroup pids limit stops fork bombs),
 - **output size** and file size.
 
-Hidden tests are fed through stdin by the runner and outputs captured from stdout; test files are
-never mounted where user code can see them. Each sandbox is destroyed (or reset from a snapshot)
-after one submission.
+**Compile is untrusted too** (macros, template bombs, huge outputs): it runs inside the sandbox
+with its own CPU, memory and output limits.
+
+The runner and checker run **outside** the sandbox. The runner streams each hidden input into the
+sandbox through stdin and captures stdout; expected outputs never enter the sandbox, so user code
+cannot read them even by attacking the runner. The checker compares outside, with trusted special
+checkers for float tolerance or problems with several valid answers.
+
+Each sandbox is destroyed (or reset from a snapshot) after one submission. Restore only from
+snapshots taken before any user code ran, and reseed entropy after restore (Firecracker VMGenID):
+VMs restored from one snapshot otherwise share RNG state.
 
 **Fair timing:** pin each run to dedicated CPU cores, disable turbo-boost variance if possible,
 and set per-language multipliers (Python gets a longer limit than C++), calibrated with reference
@@ -94,8 +103,10 @@ solutions.
 
 - A priority queue (or separate queues): contest submissions first, then normal submissions,
   then "Run" requests (which only use sample tests and can be capped per user).
-- Jobs are leased; a worker that dies loses its lease and the job is retried once (verdicts are
-  deterministic, so a retry is safe).
+- Jobs are leased; a worker that dies loses its lease and the job is retried. The retry is safe
+  because the verdict write is idempotent: a conditional update keyed by `submission_id` and the
+  lease token, so a late write from the old worker is rejected. After two worker crashes on the
+  same job, mark it "internal error" (it may be what kills workers).
 - **Warm pools** per language: keep sandboxes booted with the runtime loaded so a job does not pay
   JVM or container start-up cost.
 - **Scheduled scaling:** contests start at a known time, so scale the fleet up 15 minutes before,
@@ -106,13 +117,23 @@ solutions.
 
 The user is staring at the screen, and results arrive once, in a few steps. **SSE** (or simple
 polling every second as a fallback) fits: one-way, plain HTTP. Workers publish progress to Redis
-pub/sub keyed by submission id; the SSE endpoint relays it. WebSocket would add state for no benefit.
+pub/sub keyed by submission id; the SSE endpoint relays it. Pub/sub is fire-and-forget, so the SSE
+handler **subscribes first, then reads the status from the DB** and emits it; a verdict published
+before the client connected is not missed. The final verdict is always served from the DB.
+WebSocket would add state for no benefit.
 
 ### 5.4 Contest leaderboard
 
 Score = (problems solved, penalty time). Encode both into one sortable number, for example
 `solved * 10^7 - penalty_seconds`, and keep a Redis sorted set per contest updated when a verdict
-is accepted. The durable table is the source of truth; the sorted set is rebuilt if lost. See the
+is accepted. Verdicts arrive out of order, so the scorer works from submission time, not verdict
+time:
+
+- Time is when the API **received** the submission; one received before the end counts even if it
+  is judged after it.
+- Per user and problem, only the first accepted counts, plus penalty for the wrong submissions
+  received before it; compile errors do not count.
+- Processing is idempotent (keyed by `submission_id`), so a re-delivered verdict changes nothing. The durable table is the source of truth; the sorted set is rebuilt if lost. See the
 [leaderboard design](leaderboard-design.md) for ranks and ties.
 
 ---
@@ -121,11 +142,11 @@ is accepted. The durable table is the source of truth; the sorted set is rebuilt
 
 | Failure | What happens |
 |---|---|
-| Worker dies mid-judging | Lease expires; job re-queued and re-run |
+| Worker dies mid-judging | Lease expires; job re-queued and re-run; idempotent verdict write; "internal error" after two crashes |
 | Sandbox escape attempt | Detected by seccomp/gVisor denials; the run fails; alert security; workers are disposable and isolated from internal networks |
 | Test data store slow | Workers cache test sets locally per problem version |
 | Queue backlog in a contest | Priority ordering; contest timer extensions if the platform caused the delay |
-| Bad test case discovered after the contest | Rejudge all submissions for the problem from stored code; verdicts are deterministic |
+| Bad test case discovered after the contest | Rejudge all submissions for the problem from stored code. Verdicts are mostly deterministic: re-run TLEs near the limit once, and review the rejudge diff before changing contest rankings |
 
 ---
 

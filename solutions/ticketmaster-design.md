@@ -54,7 +54,9 @@ During an on-sale, every booking call also needs an **admission token** issued b
 ## 3. Data model
 
 Postgres, partitioned by `event_id`. One event's seats live in one partition, so a hold is a
-single-partition transaction.
+single-partition transaction. Hash partitions cannot give one event a partition of its own, so a
+mega-event is placed through an app-level shard map (`event_id → database`); `LIST` partitioning
+would also work.
 
 ```sql
 CREATE TABLE seats (
@@ -72,9 +74,15 @@ CREATE TABLE holds (
   event_id    BIGINT NOT NULL,
   user_id     BIGINT NOT NULL,
   expires_at  TIMESTAMPTZ NOT NULL,
+  seat_count  INT NOT NULL,
   status      TEXT NOT NULL,                       -- ACTIVE | PAYING | CONFIRMED | EXPIRED | RELEASED
-  idempotency_key UUID UNIQUE
+  idempotency_key UUID NOT NULL,
+  UNIQUE (user_id, idempotency_key)                -- a key is scoped to its user
 );
+CREATE UNIQUE INDEX one_active_hold ON holds (user_id, event_id)
+  WHERE status IN ('ACTIVE', 'PAYING');
+
+CREATE TABLE webhook_events (provider_event_id TEXT PRIMARY KEY);  -- webhook dedup
 
 CREATE TABLE orders (
   order_id     UUID PRIMARY KEY,
@@ -82,7 +90,7 @@ CREATE TABLE orders (
   user_id      BIGINT NOT NULL,
   amount_cents INT NOT NULL,
   payment_ref  TEXT,                               -- provider's PaymentIntent id, no card data
-  status       TEXT NOT NULL                       -- PENDING | PAID | REFUNDED
+  status       TEXT NOT NULL                       -- PENDING | PAID | REFUND_PENDING | REFUNDED | CANCELLED
 );
 ```
 
@@ -125,9 +133,17 @@ read-heavy, cacheable and never on the contention path.
 ### 5.1 Making a hold atomic
 
 **Choice:** one conditional `UPDATE` in Postgres, all-or-nothing across the requested seats.
+`$seat_ids` is deduplicated first, so its `cardinality()` is the real seat count.
 
 ```sql
 BEGIN;
+INSERT INTO holds (hold_id, event_id, user_id, seat_count, expires_at, status, idempotency_key)
+VALUES (...) ON CONFLICT (user_id, idempotency_key) DO NOTHING
+RETURNING hold_id;
+-- no row: this key already made a hold (its response was lost). COMMIT and return that hold.
+SELECT seat_id FROM seats                                   -- lock in a fixed order
+ WHERE event_id = $event_id AND seat_id = ANY($seat_ids)
+ ORDER BY seat_id FOR UPDATE;
 UPDATE seats
    SET status = 'HELD', hold_id = $hold_id, hold_expires_at = now() + interval '10 minutes'
  WHERE event_id = $event_id
@@ -136,17 +152,20 @@ UPDATE seats
         OR (status = 'HELD' AND hold_expires_at < now()))   -- lazily reclaim expired holds
 RETURNING seat_id;
 -- if the number of rows returned < cardinality($seat_ids): ROLLBACK and return 409 with the taken seats
-INSERT INTO holds (...) VALUES (...);
 COMMIT;
 ```
 
 Why this works: each row update takes a row lock, and the `WHERE` re-checks the status after the
 lock is acquired under Read Committed. Two concurrent holds on the same seat serialize; the second
-sees `status = 'HELD'` and updates zero rows. Lock seats in a consistent order (sort `seat_ids`)
-to avoid deadlocks between two multi-seat holds.
+sees `status = 'HELD'` and updates zero rows. Sorting `$seat_ids` alone does not fix lock order (a
+scan locks rows in physical order), so the `SELECT ... ORDER BY seat_id FOR UPDATE` takes the locks
+in a fixed order first, which avoids deadlocks between two multi-seat holds. The idempotent
+`INSERT` first means a client retry after a lost response gets its own hold back instead of a 409
+for seats it already holds.
 
 The `OR ... hold_expires_at < now()` clause is **lazy expiry**: correctness does not depend on the
-sweeper running on time. The sweeper exists only to make the seat map look right.
+sweeper running on time for `HELD` seats; there the sweeper only makes the seat map look right.
+`PAYING` seats do depend on it (§5.3).
 
 Alternatives and why not:
 
@@ -184,23 +203,37 @@ This turns a thundering herd into a steady stream the system was sized for.
 
 Payments are slow and can fail in odd ways (timeout after charging). The flow is a small saga:
 
-1. `checkout`: move the hold to `PAYING` (the sweeper skips `PAYING` holds until a hard timeout,
-   say 15 minutes). Create the provider's PaymentIntent with **idempotency key = hold_id**, so a
-   retried checkout never creates a second charge.
+1. `checkout`: in one transaction, move the hold to `PAYING` only if it is still live, and create
+   the `PENDING` order:
+   ```sql
+   UPDATE seats SET status = 'PAYING'
+    WHERE hold_id = $h AND status = 'HELD' AND hold_expires_at > now();
+   -- rows < holds.seat_count: ROLLBACK, 409 (hold expired or reclaimed)
+   ```
+   Then create the provider's PaymentIntent with **idempotency key = hold_id**, so a retried
+   checkout never creates a second charge. A retry that finds the hold already `PAYING` returns
+   the same PaymentIntent. The sweeper skips `PAYING` holds until a hard timeout, say 15 minutes.
+   At the hard timeout it **cancels the PaymentIntent first** and releases the seats only if the
+   cancel succeeds; if the provider says the payment already succeeded, it confirms the order.
 2. Provider calls our webhook (verify the signature). In one transaction:
    ```sql
+   INSERT INTO webhook_events VALUES ($provider_event_id) ON CONFLICT DO NOTHING;
+   -- 0 rows: duplicate event. Order already PAID: also a no-op. Return 200.
    UPDATE seats SET status = 'SOLD' WHERE hold_id = $hold_id AND status = 'PAYING';
-   -- 0 rows: the hold was lost (hard timeout passed). Mark the order for refund.
+   -- rows = holds.seat_count:
    UPDATE orders SET status = 'PAID' ...;
    INSERT INTO outbox (event) VALUES ('order_paid', ...);
+   -- otherwise (seats were released): ROLLBACK, then in a new transaction set the order
+   -- REFUND_PENDING and emit 'order_refund'. No PAID, no order_paid.
    ```
 3. The outbox relay publishes `order_paid`; ticket issuance and email consume it idempotently.
 4. A **reconciliation job** compares provider charges with orders every few minutes and refunds
    any charge without a matching paid order. Never rely on the webhook alone.
 
-Say the edge case explicitly: a payment that succeeds after the hard timeout is refunded, and the
-user is told why. Choosing the hard timeout is a product trade-off between fairness to the queue
-and pain for slow payers.
+Say the edge case explicitly: the hard timeout cancels the payment before it frees the seats, so a
+slow payer is either confirmed or cleanly cancelled. A refund is the fallback only when the seats
+were released anyway, and the user is told why. Choosing the hard timeout is a product trade-off
+between fairness to the queue and pain for slow payers.
 
 ### 5.4 Keeping the seat map fresh
 
@@ -221,11 +254,11 @@ and pain for slow payers.
 | Failure | What happens |
 |---|---|
 | Postgres primary fails mid on-sale | Synchronous replica promoted; in-flight holds that did not commit are retried by clients with the same idempotency key. Admission rate drops automatically while latency is high. |
-| Expiry sweeper stops | Nothing breaks: lazy expiry in the hold query still reclaims seats. The seat map shows stale holds until it recovers. |
+| Expiry sweeper stops | `HELD` seats are fine: lazy expiry in the hold query still reclaims them, and the seat map shows stale holds until it recovers. `PAYING` seats are not: only the sweeper's hard timeout frees them, so they stay stuck. Alert on sweeper lag. |
 | Payment provider slow | Holds stay `PAYING`; admission slows because fewer seats free up; users see "processing" instead of a failure. |
 | Webhook lost | Reconciliation job finds the paid charge and confirms or refunds. |
 | Deploy during an on-sale | Freeze deploys for the hot event's services; the booking path is stateless, so a rolling deploy is safe but not worth the risk. |
-| Hot partition | A mega-event gets its own partition (or its own database). Partition by event id makes this a placement decision, not a redesign. |
+| Hot partition | A mega-event gets its own database through the shard map (`event_id → database`); a hash partition cannot hold one event alone. Keying everything by event id makes this a placement decision, not a redesign. |
 
 ---
 
@@ -233,8 +266,10 @@ and pain for slow payers.
 
 - **Bots:** waiting room with randomized pre-start order, pre-registration with verified accounts
   for the biggest events, device and behavior scoring, CAPTCHA only for suspicious sessions.
-- **Limits:** max 8 seats per hold, one active hold per account per event, per-card and
-  per-address limits enforced at checkout.
+- **Limits:** max 8 seats per hold; one active hold per account per event, enforced by the partial
+  unique index `one_active_hold` (a conflict returns 409; the hold transaction first marks the
+  user's own lapsed `ACTIVE` holds `EXPIRED`, so they do not block); per-card and per-address
+  limits enforced at checkout.
 - **Admission tokens:** short-lived, bound to user and event, so they cannot be shared or resold.
 - **Payments:** card data never touches our servers; the provider's hosted fields keep us out of
   most PCI scope. We store only the provider reference.
@@ -248,7 +283,7 @@ and pain for slow payers.
 |---|---|---|
 | MVP | One Postgres, conditional `UPDATE` holds, cron sweeper, provider-hosted checkout | First event that sells out in minutes |
 | Growth | Cached seat map snapshots + SSE diffs, outbox, reconciliation, search index | Seat map reads dominate database CPU |
-| Scale | Virtual waiting room with adaptive admission, per-event partitions, bot scoring, a Redis pre-filter for the top events | On-sales with more than ~100× more buyers than seats |
+| Scale | Virtual waiting room with adaptive admission, a shard map that gives mega-events their own database, bot scoring, a Redis pre-filter for the top events | On-sales with more than ~100× more buyers than seats |
 
 What not to build yet: a distributed lock service, multi-region active-active booking (one region
 per event is fine; events are local), or a custom payment processor.

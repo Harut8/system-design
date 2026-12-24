@@ -13,7 +13,7 @@ the history is stored.
 | Open documents at peak | 10M | Each needs an in-memory session somewhere; at ~100 KB of state each, ~1 TB of RAM across the session tier. |
 | Editors per document | 1-5 typical, 100 max | Per-document fan-out is small; one server can own a document. |
 | Ops per active editor | A few per second while typing (batched per ~100 ms) | Low per document; total maybe 1-5M ops/s globally at peak, spread across many owners. |
-| Latency | Local instant, remote < 500 ms | Optimistic local apply; one network hop to the owner and one back out. |
+| Latency | Local instant, remote typically < 200 ms (p99 < 500 ms) | Optimistic local apply; one network hop to the owner and one back out. |
 
 The decision to state early: **every open document has exactly one owner process** that orders
 its operations. This makes OT simple and correct, and the scale works because documents are
@@ -32,6 +32,11 @@ server → client  ACK     {op_id, rev}                         your ops are com
                  PRESENCE{client_id, user, selection}
 HTTP: GET /docs/{id}/history?cursor= , POST /docs/{id}/restore {rev}, sharing endpoints
 ```
+
+Each client has **at most one `OPS` batch in flight**. The server transforms a batch only over
+ops committed since `base_rev`, so a second unacknowledged batch (which already includes the
+first) would be transformed wrongly. Further edits are buffered until the `ACK`, then sent as one
+batch with `base_rev` = the acknowledged rev (as in Jupiter, Wave and ot.js).
 
 ---
 
@@ -79,7 +84,9 @@ places.
 rev 10 reaches the owner at rev 12, the owner **transforms** it over ops 11 and 12. Example: the
 document is `abc`; Alice inserts `X` at position 1 (`aXbc`), Bob concurrently deletes position 0.
 If Bob's delete commits first, Alice's insert is transformed to position 0, giving `Xbc` for
-everyone. The owner assigns a single total order, so the transform rules only need to handle a
+everyone. Two inserts at the same position need a deterministic tie-break: the op committed
+first goes left (ties by `client_id` where commit order is not known yet), so every editor
+gets the same text. The owner assigns a single total order, so the transform rules only need to handle a
 client vs the server, which is much simpler than peer-to-peer OT.
 
 **CRDTs** (for example sequence CRDTs as in Yjs or Automerge) give every character a unique,
@@ -108,17 +115,20 @@ better choice if offline-first or peer-to-peer editing is a core requirement.
 - Leases have a fencing number; the op log rejects appends from an owner with a stale fencing
   number, so a paused old owner cannot write after a new one took over.
 - Place the owner in the region closest to most editors; move it (graceful handoff) if the
-  editor mix changes.
+  editor mix changes. A document with data residency is placed only inside its pinned region
+  (§7), even if most editors are elsewhere.
 
 ### 5.3 Client behavior, offline and reconnects
 
-- The client applies its own ops immediately (optimistic), sends them in small batches, and keeps
-  a queue of **unacknowledged** ops. Incoming remote ops are transformed against that queue so the
+- The client applies its own ops immediately (optimistic), sends them in small batches (one in
+  flight at a time, §2), and keeps a queue of **unacknowledged** and buffered ops. Incoming remote ops are transformed against that queue so the
   local view stays consistent.
 - Every op has an `op_id`; the owner ignores duplicates, so resending after a reconnect is safe.
 - Offline: the queue grows with `base_rev` fixed; on reconnect the client fetches ops since
-  `base_rev`, transforms its queue over them, and sends. For very long offline sessions, the
-  server may instead diff and show a "your changes were merged" notice.
+  `base_rev`, transforms its queue over them, and sends. If `base_rev` is older than the ops
+  still kept in the hot op log, transforming is no longer possible; the only option is the
+  fallback: diff the client's document against the current one, merge, and show a "your changes
+  were merged" notice.
 
 ### 5.4 Presence and cursors
 
@@ -129,8 +139,9 @@ right character.
 ### 5.5 Version history
 
 Named versions point to a revision. Restoring a version is a new op that replaces the content, so
-history stays append-only and nobody's work is destroyed by a restore. For storage, old op runs
-can be compacted into snapshots at coarser intervals after 30 days.
+history stays append-only and nobody's work is destroyed by a restore. Snapshots only speed up
+loading. After ~30 days the raw op log moves to cold storage instead of being deleted, and is
+kept as long as audit retention requires, so "who changed what" can always be answered.
 
 ---
 

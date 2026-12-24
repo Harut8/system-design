@@ -11,7 +11,7 @@ small video segments out to a billion viewers cheaply.
 | Number | Value | What it decides |
 |---|---|---|
 | Upload rate | 500 h/min = 720K hours/day | Processing is a large batch fleet; must parallelize within a video. |
-| Stored per hour of video | Original ~2-10 GB + renditions ~3-5 GB | Roughly 3-10 PB/day before tiering: object storage with cold tiers; storage cost is a first-class requirement. |
+| Stored per hour of video | Original ~2-10 GB + renditions ~5-15 GB (full ladder to 4K, H.264 plus VP9/AV1 copies; only ~3-5 GB if H.264 up to 1080p) | (7-25 GB) × 720K h ≈ 5-18 PB/day before tiering: object storage with cold tiers; storage cost is a first-class requirement. |
 | Watch time | 1B h/day; average delivered bitrate ~2 Mbps | 1B × 3,600 s × 2 Mb/s = 7.2 × 10¹⁸ bits ≈ **0.9 EB/day ≈ 83 Tbps average egress**, several times that at peak. Only a CDN with edge caches can carry this; origin must see a tiny fraction. |
 | Start-up | < 2 s | First segments small and cached at the edge; manifest fetched fast. |
 
@@ -24,10 +24,11 @@ efficiency and codec choice are cost decisions, not just quality ones.
 
 ```text
 POST /videos                         {title, description, visibility} → {video_id, upload_url (resumable session)}
-PUT  {upload_url}                    Content-Range chunks; GET returns bytes received so far
+PUT  {upload_url}                    Content-Range chunks → 308 + Range: bytes=0-{last} until complete
+PUT  {upload_url}  (empty body)      Content-Range: bytes */{total} → 308 + Range header = bytes received so far
 GET  /videos/{id}                    metadata + status: processing | ready | failed
 GET  /videos/{id}/manifest.m3u8      HLS master playlist (or DASH .mpd); signed for private videos
-GET  <cdn>/v/{id}/{rendition}/{segment}.m4s       media segments
+GET  <cdn>/v/{id}/{rendition}/{encode_version}/{segment}.m4s   media segments
 POST /videos/{id}/views              view beacon from the player (batched)
 ```
 
@@ -40,7 +41,8 @@ videos       (video_id PK, owner_id, title, description, visibility, status, dur
 renditions   (video_id, rendition) PK, codec, resolution, bitrate, manifest_path, status
 jobs         (job_id PK, video_id, stage, chunk_index?, status, attempts, worker, lease_until)
 originals    object storage: originals/{video_id}             (never deleted while the video exists)
-segments     object storage: v/{video_id}/{rendition}/{n}.m4s + playlists
+segments     object storage: v/{video_id}/{rendition}/{encode_version}/{n}.m4s + playlists
+             (a re-encode writes a new encode_version, so a path never changes content)
 view_counts  (video_id) → count, updated by a stream job
 ```
 
@@ -72,10 +74,13 @@ view_counts  (video_id) → count, updated by a stream job
 ### 5.1 Resumable upload
 
 - `POST /videos` creates a **resumable upload session** (an upload URL bound to the video id).
-  The client sends chunks of a few MB with `Content-Range`; after a failure it asks how many bytes
-  the server has and continues from there. For object storage, multipart upload gives the same
-  property.
-- Bytes go straight to storage; app servers handle only metadata.
+  The client sends chunks of a few MB with `Content-Range`; after a failure it sends an empty `PUT`
+  with `Content-Range: bytes */{total}`, gets `308` with a `Range` header saying what the server
+  has (tus does the same with `HEAD` and `Upload-Offset`), and continues from there.
+- Behind the session, S3 multipart upload stores the file. It allows at most 10,000 parts, so a
+  256 GB file needs parts of at least 256 GB / 10,000 ≈ 26 MB: the upload service buffers client
+  chunks into parts of 32 MB or more.
+- Bytes go through a thin upload service straight to storage; API servers handle only metadata.
 - On completion, storage emits an event that starts processing.
 
 ### 5.2 Transcoding pipeline
@@ -86,11 +91,16 @@ view_counts  (video_id) → count, updated by a stream job
 - **Encode** chunks in parallel across many workers into a **bitrate ladder**, for example 144p,
   240p, 360p, 480p, 720p, 1080p, 1440p, 4K, each at a target bitrate. A 2-hour video split into
   2,000 chunks finishes in minutes instead of hours.
-- **Codecs:** H.264 for compatibility everywhere; VP9 and AV1 cut bitrate by roughly 30-50% at the
-  same quality but cost much more CPU to encode. Spend that CPU only on videos with enough views
-  to pay it back (encode AV1 later, once a video is popular).
+- **Align keyframes:** every rendition uses the same fixed GOP, with an IDR frame at each segment
+  boundary, so segment n starts at the same time in every rendition and the player can switch
+  between them. Audio is encoded once, as one stream for the whole video, not per chunk: chunked
+  AAC leaves encoder-priming gaps (audible clicks) at chunk joins.
+- **Codecs:** H.264 for compatibility everywhere; at the same quality VP9 needs roughly 30-40% less
+  bitrate and AV1 roughly 50% less than H.264, but both cost much more CPU to encode. Spend that CPU
+  only on videos with enough views to pay it back (encode AV1 later, once a video is popular).
 - **Package** into HLS and/or DASH: fixed-length segments (2-6 s) per rendition plus playlists.
-  CMAF lets one set of fMP4 segments serve both.
+  CMAF lets one set of fMP4 segments serve both; with DRM, only if both use the same encryption
+  scheme (`cbcs` common encryption, which FairPlay, Widevine and PlayReady all accept).
 - **Publish fast:** make low renditions available first so short videos are watchable in
   minutes; higher renditions appear as they finish.
 - The orchestrator is a DAG engine with leased jobs and retries (see the
@@ -103,15 +113,21 @@ view_counts  (video_id) → count, updated by a stream job
 - The player downloads the master playlist, picks a starting rendition from measured bandwidth,
   then fetches segments one by one, switching up or down between segments as throughput changes.
   That is **adaptive bitrate (ABR)**; it is why rebuffering stays low on bad networks.
-- Segments are immutable, so they cache perfectly: long TTLs, content-addressed paths.
+- Segments are immutable, so they cache perfectly: long TTLs, and paths that include an
+  `encode_version` so a re-encode never reuses a cached path.
 - **Popularity is skewed:** a small set of videos makes up most views. The CDN hierarchy
   (edge → regional → origin shield → origin) keeps the origin hit rate tiny. At the largest scale,
   caches placed inside ISP networks serve the head of the popularity curve.
 - **Pre-warming:** for a big creator's release, push the first segments of the popular renditions
   to edges before publish. **Request coalescing** at the edge makes 10,000 simultaneous misses for
   one segment turn into one origin fetch.
-- Private and unlisted videos use **signed URLs or tokens** on the manifest and segments with short
-  expiry, so a cached segment cannot be fetched without permission.
+- Private and unlisted videos use a **token for the video's path prefix** (or a signed cookie),
+  checked at the edge and left out of the cache key, so one cached copy serves every authorized
+  viewer. The token comes with the manifest; the player refreshes the manifest to get a new token
+  before expiry, so a two-hour playback does not break. Per-segment URLs with short expiry would
+  break long playback and, if the token were in the cache key, make every viewer a cache miss.
+- When a video turns private, is taken down, gets a copyright claim or is deleted, purge its path
+  prefix from the CDN; otherwise cached segments stay reachable until their TTL.
 
 ### 5.4 View counts
 
@@ -140,7 +156,8 @@ sudden jumps are held for fraud review.
 - Fingerprint audio and video on upload and match against a reference database; block, monetize
   for the owner, or track per the rights holder's policy.
 - Safety classifiers on frames and audio before or shortly after publish; human review queues.
-- Private videos: signed URLs, no public listing, owner-only metadata.
+- Private videos: path-prefix tokens or signed cookies checked at the edge, CDN purge on any
+  visibility change, no public listing, owner-only metadata.
 
 ---
 

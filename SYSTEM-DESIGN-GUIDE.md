@@ -54,7 +54,8 @@ Use this structure for every system design problem:
 
 Estimate only what changes a decision. If 1,000 writes/s fits on one Postgres primary, say so
 and move on; do the arithmetic when it picks a component, a shard count or a cost. Interviewers in
-2025-26 penalise five minutes of arithmetic that never gets used more than skipping it out loud.
+2025-26 often prefer a skipped estimate, said out loud, to five minutes of arithmetic that is
+never used.
 
 Numbers that often matter:
 - **QPS** (queries per second)
@@ -209,7 +210,7 @@ sharding with a number before you draw it.
 
 ```text
 General-purpose instance         128 vCPU, 512 GiB RAM
-Memory-optimized instance        4 TB RAM (up to 24 TB on the largest)
+Memory-optimized instance        4 TB RAM (up to 24-32 TB on the largest)
 Local NVMe on one instance       ~60 TB
 NIC bandwidth                    25 Gbps common, 50-100+ Gbps on large instances
 
@@ -573,8 +574,10 @@ if requests > limit:
     return 429 Too Many Requests   # with Retry-After
 ```
 
-Don't run a plain `EXPIRE key 60` on every request: each call pushes the TTL back, so a client
-that keeps retrying more often than once a minute never sees the counter reset and stays blocked.
+With a fixed key (no window in the name), a plain `EXPIRE key 60` on every request pushes the TTL
+back, so a client retrying more than once a minute never resets. A per-window key avoids that; `NX`
+only skips the extra write. On Redis < 7, drop `NX`: older servers reject the extra argument, so
+the whole transaction is refused and nothing is counted.
 For smoother limits use a token bucket or GCRA in a Lua script (see the
 [rate limiter task](tasks/api-gateway-rate-limiter.md)).
 
@@ -689,8 +692,9 @@ return 0
   write. When correctness matters, pass a **fencing token** (a number that only goes up, such as
   an etcd revision or a DB sequence) and have the storage reject older tokens. See
   [consensus and distributed locking](distributed-systems/03-consensus-raft-and-distributed-locking.md).
-- Redlock (the same lease across N independent Redis nodes) still needs fencing for
-  correctness; for that, use etcd, ZooKeeper or a database row lock instead.
+- Redlock (the same lease across N independent Redis nodes) still needs fencing; Redis has no
+  token that only goes up. Use etcd (revision) or ZooKeeper (zxid) as the fencing token, or do the
+  work under a row lock in the same database.
 
 ### 5. Hot Partitions / Hotspots
 

@@ -12,8 +12,10 @@ retry patiently, isolate every endpoint, and treat customer URLs as hostile inpu
 |---|---|---|
 | Events | 1B/day ≈ 11.5K/s, peak ~30K/s | Fan-out to endpoints (most events go to one or two) gives a similar number of HTTP requests. |
 | Endpoint behavior | Most respond in < 1 s; a long tail is slow or down | Concurrency per endpoint must be capped; slow endpoints hold connections. |
-| Retries | Up to 3 days with backoff (~15-20 attempts) | Failed deliveries live in a delay queue or scheduler, not in memory. |
+| Retries | Up to 3 days with backoff (≈17 attempts, see 5.2) | Failed deliveries live in a delay queue or scheduler, not in memory. |
 | Endpoints | 1M | Per-endpoint state (queue depth, failure streak, concurrency) must be cheap. |
+| In flight | Little's law: 30K/s × ~1 s, plus the slow tail held up to the 10 s timeout ≈ 30-50K requests | Async I/O workers; connection pools per destination host. |
+| Storage | ~1B delivery rows + ~1.1B attempt rows a day at ~100-150 B ≈ 200-300 GB/day, ~6-9 TB for 30 days (payloads extra, in blob storage) | A sharded SQL or wide-column store keyed by endpoint_id, with TTL-based expiry. |
 
 ---
 
@@ -28,13 +30,15 @@ POST /events/{event_id}/redeliver            {endpoint_id}
 Delivered request:
 POST <customer url>
   Webhook-Id: evt_123                 (stable across retries, for dedup)
-  Webhook-Timestamp: 1766550000
-  Webhook-Signature: v1=<HMAC-SHA256(secret, id.timestamp.body)>
+  Webhook-Timestamp: 1766550000       (time of this attempt, not of the event)
+  Webhook-Signature: v1,<base64 HMAC-SHA256(secret, id.timestamp.body)>   (space-separated list during rotation)
   body: {"id": "evt_123", "type": "payment.succeeded", "created": ..., "data": {...}}
 ```
 
-Customers verify the signature, reject timestamps older than a few minutes (replay protection),
-and deduplicate by `Webhook-Id`.
+This follows the Standard Webhooks format. Every attempt (retry or manual replay) gets a fresh
+timestamp and is signed again; otherwise retries would fail the customer's freshness check.
+Customers verify the signature over the **raw** body with a constant-time compare, reject
+timestamps older than a few minutes (replay protection), and deduplicate by `Webhook-Id`.
 
 ---
 
@@ -55,17 +59,17 @@ attempt_log  (event_id, endpoint_id, attempt_no) → ts, status_code, latency, r
  Product service: BEGIN; update business row; INSERT outbox(event); COMMIT
         │
         ▼ outbox relay (CDC or poller)
- Kafka: events ──▶ Fan-out: match endpoints by account + type ──▶ deliveries rows + per-endpoint queues
+ Kafka: events ──▶ Fan-out: match endpoints by account + type ──▶ deliveries rows (DB-backed queue)
                                                                      │
                        ┌─────────────────────────────────────────────┘
                        ▼
-          Delivery workers (sharded by endpoint_id)
-            - per-endpoint concurrency limit and token bucket
+          Delivery workers (sharded by endpoint_id; never wait on an endpoint)
+            - per-endpoint and per-destination-host concurrency limits, token bucket
             - POST via egress proxy (SSRF-safe), timeout 10 s
             - 2xx → done; else schedule retry (backoff + jitter)
                        │ failures
                        ▼
-          Retry scheduler (time-bucketed delay queue) ──▶ back into endpoint queues when due
+          Delay queue indexed by (endpoint_id, next_attempt_at) ──▶ workers pick up due rows
           Endpoint health: failure streak → auto-disable after 3 days → email customer
 ```
 
@@ -82,26 +86,36 @@ at-least-once, so the `Webhook-Id` lets customers deduplicate.
 
 ### 5.2 Retries and isolation
 
-- **Backoff schedule:** for example 5 s, 30 s, 2 min, 10 min, 1 h, then every few hours until
-  3 days, each with jitter. Retries live in a durable delay queue (time buckets in a database or a
+- **Backoff schedule:** for example 5 s, 30 s, 2 min, 10 min, 1 h, then every 6 h until 3 days
+  (≈17 attempts in all), each with jitter. Retries live in a durable delay queue (time buckets in a database or a
   scheduler), so a worker restart loses nothing.
-- **Per-endpoint isolation:** deliveries are partitioned by endpoint. Each endpoint has a
-  concurrency cap (for example 10 in-flight requests) and a rate limit. A slow endpoint fills its
-  own queue and nobody else's. Short timeouts (10 s) stop slow endpoints from holding worker
-  connections; workers use async I/O so thousands of in-flight requests are cheap.
+- **Per-endpoint isolation:** 1M real queues would be too many, and Kafka partitions keyed by
+  endpoint would let a slow endpoint block its partition neighbours. Instead, "per-endpoint
+  queues" are rows in the DB-backed delay queue indexed by (endpoint_id, next_attempt_at). Each
+  endpoint has a concurrency cap (for example 10 in-flight requests) and a rate limit, plus a cap
+  per destination host (many endpoints can share one server). A worker never waits on an endpoint:
+  at its cap or with its breaker open, the delivery is parked back in the delay queue. Short
+  timeouts (10 s) and async I/O keep slow endpoints cheap; chronically slow endpoints are routed
+  to a separate slow-lane worker pool.
 - **Circuit breaking per endpoint:** after a streak of failures, attempts slow down to probe
   occasionally rather than hammering a dead server.
 - **Auto-disable** after 3 days of failure, notify the customer, keep events for replay.
 
 ### 5.3 Signatures and SSRF
 
-- HMAC-SHA256 over `id.timestamp.body` with a per-endpoint secret; include the timestamp so
-  customers can reject replays. Secret rotation keeps the old secret valid for a window and signs
-  with both during it.
-- **SSRF:** a customer URL is untrusted. Validate the scheme (https), resolve DNS **at send time**,
-  and refuse private, loopback, link-local and cloud metadata addresses (and re-check after
-  redirects, or do not follow redirects). Send from a dedicated egress proxy fleet in an isolated
-  network with no route to internal services.
+- HMAC-SHA256 over `id.timestamp.body` with a per-endpoint secret, re-signed on every attempt;
+  the attempt timestamp lets customers reject replays. Secret rotation keeps the old secret valid
+  for a window and sends both signatures (`v1,<a> v1,<b>`) during it. Secrets are encrypted at rest.
+- **SSRF:** a customer URL is untrusted. Validate the scheme (https) and port (443, or a short
+  allow-list). Resolve DNS **at send time** and refuse 0.0.0.0/8, private (10/8, 172.16/12,
+  192.168/16), 100.64.0.0/10, loopback, link-local (169.254/16, metadata), and IPv6 `::1`,
+  `fc00::/7`, `fe80::/10` and IPv4-mapped `::ffff:a.b.c.d`. Parse decimal and octal IP forms
+  before checking. Then **connect to the validated IP** (Host and SNI = the hostname) so a second
+  lookup cannot rebind to an internal address; the egress proxy enforces the check itself. Re-check
+  after redirects, or do not follow them.
+- Send from a dedicated egress proxy fleet in an isolated network with no route to internal
+  services. The proxy hosts can still reach their own 169.254.169.254, so block it with a host
+  firewall and require IMDSv2.
 
 ### 5.4 Ordering
 

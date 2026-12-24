@@ -56,7 +56,7 @@ Personalization, view validation (assume a fraud filter upstream), recommendatio
 1. Memory for exact counts of 1B items per country per window is too much. *(Approximate with Count-Min Sketch + a heap, or Space-Saving; exact counts only for candidates.)*
 2. Each partition sends its local top 100, but the true global #50 was #101 on every partition. *(Send more than K per partition, or partition by item so each item's count is complete in one place.)*
 3. "Last 24 hours" must slide every minute. *(Minute buckets; add the newest, subtract the one that fell out.)*
-4. A video gets 5% of all views. *(Hot key: pre-aggregate locally before the shuffle, salt the key.)*
+4. A video gets 5% of all views. *(Hot key: pre-aggregate locally before the shuffle, salt the key and sum the salted partial counts in a second stage.)*
 5. Product wants trending (fastest growing), not most viewed. *(Score by growth rate versus a baseline window.)*
 
 **Must answer (security, privacy, operations):**

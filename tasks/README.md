@@ -56,7 +56,10 @@ phased delivery plan.
 asked most often (contention, real-time, large files, geospatial). Then counter → feed → rate
 limiter → job scheduler → key-value store for the distributed-systems core, and ad click aggregator
 → top-K → payment system for data correctness. Then feature store → recommendation → inference for ML. Then LLM
-gateway → Design ChatGPT → RAG → tool platform → agent orchestration for AI systems.
+gateway → Design ChatGPT → RAG → tool platform → agent orchestration for AI systems. Then the
+remaining classic problems (notification, leaderboard, autocomplete, LeetCode, YouTube, crawler,
+Google Docs, Twitter search, cache, webhook, message queue, metrics, Zoom) in any order, and the
+other ML, AI and platform tasks by topic.
 
 ## How to practice
 

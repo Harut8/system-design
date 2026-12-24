@@ -12,7 +12,7 @@ store each piece once, and sync metadata separately from contents.
 |---|---|---|
 | Stored data | ~1 EB logical | Contents go to object storage, never a database. Dedup and cold tiers matter for cost. |
 | File changes | 100M/day ≈ 1.2K/s average, a few K/s peak | The metadata write rate is modest. One well-designed metadata store, sharded by namespace, handles it. |
-| File size spread | Median under 1 MB, tail up to 50 GB | Small files need low per-request overhead; large ones need multipart, resumable, parallel upload. |
+| File size spread | Median under 1 MB, tail up to 50 GB | Small files need low per-request overhead; large ones need resumable, parallel upload in blocks. |
 | Sync target | 10 s | Devices need a push signal, not polling every few seconds. |
 
 The split to state early: **metadata** (names, tree, versions, which blocks make a file) is small,
@@ -24,14 +24,14 @@ durability and cheap storage. They get different systems.
 ## 2. API
 
 ```text
-POST /uploads/check        {blocks: [sha256, ...]}                → which hashes the server is missing
-POST /uploads/blocks       {sha256}                               → presigned PUT URL (or multipart init for big blocks)
-POST /files/commit         {namespace_id, path, base_rev, block_list: [sha256...], size, mtime}
+POST /uploads/check        {blocks: [sha256, ...]}                → which hashes are missing in the caller's dedup scope
+POST /uploads/blocks       {sha256, size}                         → presigned PUT URL, signed with x-amz-checksum-sha256
+POST /files/commit         {namespace_id, parent_id, name, node_id?, base_rev | null, block_list: [sha256...], size, mtime}
                            Idempotency-Key                        → {rev} | 409 {current_rev} (conflict)
-GET  /files/{file_id}/blocks?rev=                                 → block list + presigned GET URLs
-GET  /changes?namespace_id=&cursor=                               → {entries: [...], cursor, has_more}
+GET  /files/{node_id}/blocks?rev=                                 → block list + presigned GET URLs
+GET  /changes?namespace_id=&cursor=                               → {entries: [...], cursor, has_more} | 410 cursor expired
 GET  /changes/longpoll?cursor=&timeout=60                         → returns early when there is news
-POST /shares               {path, grantees, role} | {path, link: {expires_at, password?}}
+POST /shares               {node_id, grantees, role} | {node_id, link: {expires_at, password?}}
 ```
 
 Clients upload blocks straight to object storage with presigned URLs. App servers only handle
@@ -42,20 +42,24 @@ small JSON.
 ## 3. Data model
 
 ```text
-namespaces        (namespace_id PK, owner_id, type: user | shared_folder)
-files             (namespace_id, file_id) PK, path, latest_rev, is_deleted
-file_revisions    (namespace_id, file_id, rev) PK, block_list[], size, created_by_device, created_at
-journal           (namespace_id, seq) PK, file_id, rev, op: add | modify | move | delete     ← change log
-blocks            (sha256 PK, size, storage_location, ref_count)
+namespaces        (namespace_id PK, owner_id, type: user | shared_folder, dedup_scope)
+nodes             (namespace_id, node_id) PK, parent_id, name, type: file | folder, latest_rev, is_deleted
+                  UNIQUE (namespace_id, parent_id, name) WHERE NOT is_deleted       ← the folder tree
+file_revisions    (namespace_id, node_id, rev) PK, block_list[], size, created_by_device, created_at
+journal           (namespace_id, seq) PK, node_id, rev, op: add | modify | move | delete     ← change log
+blocks            (dedup_scope, sha256) PK, size, regions, ref_count, zero_since
 shares            (namespace_id, grantee_id, role)
 device_cursors    (device_id, namespace_id) → last_seen_seq
 ```
 
 - **Namespace** is the unit of sharding and consistency: a user's own files, or one shared folder.
   All metadata of one namespace lives on one shard, so a move inside it is one transaction.
+- **Tree:** files and folders are rows that point to their `parent_id`; paths are computed, not
+  stored. Renaming or moving a folder updates one row and writes one journal entry, however many
+  files are under it.
 - **Journal** is an append-only, per-namespace sequence of changes. It is how devices sync.
 - **Blocks** are content-addressed: the key is the SHA-256 of the content, so identical content is
-  stored once.
+  stored once per **dedup scope**, which is the user or organization whose key encrypts it.
 
 ---
 
@@ -86,17 +90,26 @@ device_cursors    (device_id, namespace_id) → last_seen_seq
 ### 5.1 Upload path
 
 1. The client splits the file into blocks and hashes each one.
-2. `POST /uploads/check` with the hash list; the server replies with the hashes it does not have.
-   Unchanged blocks and blocks someone else already uploaded are skipped (dedup).
+2. `POST /uploads/check` with the hash list; the server replies with the hashes missing in the
+   user's dedup scope. Unchanged blocks and blocks already stored in that scope are skipped. A block
+   with `ref_count` 0 counts as missing, since GC may be about to delete it.
 3. For each missing block, the client gets a **presigned URL** and uploads directly to object
    storage, several blocks in parallel. A presigned URL is a short-lived, signed permission to
-   `PUT` exactly one object key, so the app server never handles the bytes.
-4. Very large blocks or whole-file uploads use **multipart upload**: parts upload independently,
-   failed parts are retried alone, and a final "complete" call stitches them. A dropped connection
-   loses at most one part.
+   `PUT` exactly one object key, so the app server never handles the bytes. The URL is signed with
+   `x-amz-checksum-sha256` set to the block's hash, so storage rejects bytes that do not match the
+   key; nobody can upload poisoned content under someone else's hash.
+4. Resumability comes from the blocks: each block (at most 8 MB) is one `PUT`, retried alone on failure,
+   and after a crash `/uploads/check` says which blocks are already stored. A dropped connection
+   loses only the blocks in flight. S3 multipart (parts ≥ 5 MiB, at most 10,000) is needed only for
+   one object over the 5 GB single-`PUT` limit, as in the MVP's whole-file upload; multipart across a
+   whole file makes one object and loses block dedup.
 5. `POST /files/commit` records the new revision with its block list. This is the moment the
-   change exists. The server checks that every block in the list exists (storage `HEAD` or its own
-   blocks table) before committing, so a client cannot commit a file pointing at missing data.
+   change exists. In one transaction the server checks that every block exists in the user's scope
+   and increments its `ref_count`, so a client cannot commit a file pointing at missing data.
+   Knowing a hash must never be enough to claim a block (Dropbox's 2011 "Dropship" hack used this
+   to download other people's files): blocks are keyed per scope, and for a block the user did not
+   upload and cannot already read, the server challenges the client for the hash of random byte
+   ranges before committing.
 
 Commit is idempotent (Idempotency-Key), so a retry after a timeout cannot create two revisions.
 
@@ -107,10 +120,10 @@ Commit is idempotent (Idempotency-Key), so a retry after a timeout cannot create
 - **Content-defined chunking** places boundaries where a rolling hash of the last ~48 bytes hits a
   pattern, giving variable blocks (for example 1-8 MB, average 4 MB). An insertion changes only the
   blocks around it. Choose it when large files are edited in place (VM images, design files).
-- Dedup works across users because block keys are content hashes. This saves a lot on popular
-  files, but it lets a user test whether a given file exists on the service ("do you already
-  have this hash?"). Mitigations: only dedup within a user or an organization, or always require
-  upload of small blocks. State the trade-off.
+- **Dedup scope = encryption-key scope** (a user or an organization). Global dedup would save more
+  on popular files, but it lets a user test whether a file exists anywhere ("do you already have
+  this hash?"), and it needs convergent encryption (key derived from the content), so deleting a
+  user only decrements ref counts instead of making their data unreadable. State the trade-off.
 
 ### 5.3 Sync: how devices learn about changes
 
@@ -121,13 +134,20 @@ Commit is idempotent (Idempotency-Key), so a retry after a timeout cannot create
   on the notification service, which returns as soon as any namespace they follow changes. The
   notification only says "something changed"; the client then pulls `/changes`. This keeps the
   notification path tiny and stateless, and the journal remains the single source of truth.
-- Shared folder with 10,000 members: one journal entry; 10,000 notifications (cheap), each client
-  pulls the same entry. No file contents move on a rename.
+- Shared folder with 10,000 members renamed: one row update, one journal entry; 10,000
+  notifications (cheap), each client pulls the same entry. No file contents move.
+- The journal is kept for a bounded window (for example 30 days). A device offline longer gets
+  `410 cursor expired` and does a full resync: list the tree, compare block hashes, transfer the
+  differences.
 
 ### 5.4 Conflicts and offline edits
 
-- Every commit carries `base_rev`, the revision the client started from. If the file's
-  `latest_rev` is still `base_rev`, the commit wins. If not, the server returns `409`.
+- Every commit carries `base_rev`, the revision the client started from. The check is one atomic
+  `UPDATE nodes SET latest_rev = :new WHERE node_id = :id AND latest_rev = :base_rev`; zero rows
+  updated means `409`.
+- A new file (`base_rev = null`) gets `409` if `(parent_id, name)` already exists, via the unique
+  constraint. Two devices that create the same path offline end in a conflicted copy, not two
+  entries with one name.
 - The client then keeps both: it commits its version as `report (Alice's conflicted copy).docx`.
   Silent last-writer-wins loses work, which users hate more than a duplicate file.
 - Moves and deletes in a namespace are serialized by the shard; cross-namespace moves (between a
@@ -139,19 +159,20 @@ Commit is idempotent (Idempotency-Key), so a retry after a timeout cannot create
 
 | Failure | What happens |
 |---|---|
-| Upload interrupted | Client resumes; `uploads/check` and multipart part listing tell it what is already stored |
+| Upload interrupted | Client resumes; `/uploads/check` tells it which blocks are already stored |
 | Client commits but crashes before seeing the response | Retry with the same Idempotency-Key returns the same rev |
 | Metadata shard primary fails | Synchronous replica promoted; clients retry commits; reads of other namespaces unaffected |
 | Notification service down | Clients fall back to polling `/changes` every minute; nothing is lost |
-| Orphan blocks (uploaded, never committed) | GC deletes blocks with ref_count 0 older than a day |
-| Region loss | Blocks replicated across regions or erasure-coded across zones; metadata replicated asynchronously to a standby region (RPO of seconds) |
+| Orphan blocks (uploaded, never committed) | GC marks blocks at ref_count 0, waits a grace period (a day), rechecks ref_count and deletes only if still 0. Commit increments refs in the same transaction that verifies blocks, and `/uploads/check` reports ref_count-0 blocks as missing, so GC never deletes a block a commit relies on |
+| Region loss | Erasure coding across zones does not survive a region loss, so a block is copied to a second region before its commit is acknowledged (or the commit records which regions hold it). Metadata is replicated asynchronously to a standby region (RPO of seconds) and never references a block the standby lacks |
 
 ---
 
 ## 7. Security and abuse
 
-- Encryption at rest with per-user (or per-organization) data keys wrapped by a KMS master key;
-  deleting a user's key makes their blocks unreadable even if shared blocks remain.
+- Encryption at rest with per-user (or per-organization) data keys wrapped by a KMS master key.
+  Because dedup never crosses that scope, deleting the key makes all of that user's blocks
+  unreadable, backups included (crypto-shredding).
 - Presigned URLs are short-lived (minutes) and scoped to one object; share links are random
   tokens with optional expiry and password, revocable by deleting the token row.
 - Access checks happen on metadata reads; a block URL is only issued after the check.
@@ -164,8 +185,8 @@ Commit is idempotent (Idempotency-Key), so a retry after a timeout cannot create
 
 | Phase | Build | Signal to move on |
 |---|---|---|
-| MVP | Whole-file presigned upload, Postgres metadata with a journal, clients poll | Large-file uploads fail or re-upload too much |
-| Growth | 4 MB blocks with hashes, dedup, multipart resumable uploads, long-poll notifications | Metadata DB hot; storage bill dominated by cold data |
+| MVP | Whole-file presigned upload (multipart above 5 GB), Postgres metadata with a journal, clients poll | Large-file uploads fail or re-upload too much |
+| Growth | 4 MB blocks with hashes, dedup, per-block resumable uploads, long-poll notifications | Metadata DB hot; storage bill dominated by cold data |
 | Scale | Metadata sharded by namespace, content-defined chunking for big editable files, cold storage tiers, multi-region block placement | |
 
 What not to build yet: your own block storage system. Object storage gives the durability for a
@@ -179,7 +200,7 @@ fraction of the effort until the storage bill justifies a custom tier.
 - **Senior:** dedup with content hashes, journal + cursor sync, long-poll notifications,
   conflicts with base revisions, idempotent commits.
 - **Staff:** namespace as the sharding and consistency unit, content-defined chunking when it pays
-  off, dedup privacy leak, deletion with shared blocks, storage tiering and cost.
+  off, dedup scope vs privacy and deletion, proof of possession, storage tiering and cost.
 
 ---
 

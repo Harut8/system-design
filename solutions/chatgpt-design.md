@@ -17,7 +17,8 @@ engine as a component and focuses on the product around it.
 |---|---|---|
 | Peak prompts | 20K/s | Request routing and admission run at this rate; easy for CPU services. |
 | Output tokens | ~500 per response | 20K/s × 500 = **10M output tokens/s** at peak. |
-| Decode throughput per GPU replica | Assume ~20K tokens/s for one 8-GPU replica with continuous batching (model and hardware dependent) | 10M / 20K ≈ **500 replicas ≈ 4,000 GPUs**, plus ~30% headroom. The GPU fleet is the cost and the bottleneck. |
+| Decode throughput per GPU replica | Assume ~20K tokens/s for one 8-GPU replica with continuous batching (model and hardware dependent) | 10M / 20K ≈ **500 replicas ≈ 4,000 GPUs** for decode alone. The GPU fleet is the cost and the bottleneck. |
+| Input tokens (prefill) | 20K/s × 2K = **40M input tokens/s** before prefix-cache hits | At an assumed 70-80% hit rate, ~8-12M tokens/s of compute-bound prefill remain. Size a prefill pool (or extra replicas) from load tests; fleet = decode + prefill + ~30% headroom. |
 | Concurrent streams | ~120K | Long-lived HTTP connections on the edge tier; ~240 streams per replica. |
 | Prompt length | Grows with conversation; 2K tokens typical, 100K+ for long chats | Prefill cost and KV-cache memory grow with it; long chats need active cost control. |
 
@@ -43,6 +44,11 @@ DELETE /conversations/{id}
 Starting generation and reading the stream are separate calls. That separation is what lets a
 client reconnect to a stream that is still being generated.
 
+**No dual write on POST:** one transaction inserts the user message and an assistant row with
+`status=queued` (plus an outbox entry); the job is enqueued from the outbox after commit. A
+sweeper re-enqueues rows stuck in `queued`; a `streaming` row whose worker stopped heartbeating
+is resumed elsewhere (section 6) or marked `failed` once retries run out. A repeated `Idempotency-Key` returns the existing `message_id`.
+
 **Why SSE:** tokens flow one way, server to client. SSE is plain HTTP, passes through proxies and
 CDNs, and has a built-in reconnect with `Last-Event-ID`. WebSocket would add state with no benefit.
 
@@ -53,8 +59,8 @@ CDNs, and has a built-in reconnect with `Last-Event-ID`. WebSocket would add sta
 ```text
 conversations   (conversation_id PK, user_id, title, model, created_at, updated_at, summary?, deleted_at)
 messages        (conversation_id, message_id) PK, parent_message_id, role, content, model, token_counts,
-                status: streaming | complete | cancelled | failed, created_at
-stream_buffer   (Redis, TTL ~10 min): message_id → list of token chunks with offsets, status
+                status: queued | streaming | complete | cancelled | failed, created_at
+stream_buffer   (Redis stream, TTL ~10 min): message_id → token chunks with offsets, status
 usage           (user_id, day) → tokens_in, tokens_out, by model                          rate limits and billing
 ```
 
@@ -71,7 +77,7 @@ allows edits and regenerations as branches without rewriting history.
    │                      │          │   │ rate limits  │  by tier  │ (queues per tier/model,   │
    │                      └────┬─────┘   │ (tokens/min) │           │  prefix-cache affinity)   │
    │                           │         └──────────────┘           └─────────────┬─────────────┘
-   │        store user message │                                                  │ dispatch
+   │   user + asst rows, 1 txn │                                                  │ dispatch
    │                           ▼                                                  ▼
    │                  ┌──────────────────┐                      ┌───────────────────────────────┐
    │                  │ Conversation     │◀── final message ────│ GPU workers: serving engine   │
@@ -81,7 +87,7 @@ allows edits and regenerations as branches without rewriting history.
    │                                                     tokens (as produced) │
    │                                                                          ▼
    └──GET /streams/{id}?offset (SSE)──▶ ┌──────────────┐  read  ┌───────────────────────────────┐
-                                        │ Stream edge  │◀───────│ Stream buffer (Redis/pub-sub) │
+                                        │ Stream edge  │◀───────│ Stream buffer (Redis stream)  │
                                         └──────────────┘        └───────────────────────────────┘
    Side paths: input/output moderation (async classifiers), usage metering, evals on sampled traffic
 ```
@@ -113,8 +119,9 @@ allows edits and regenerations as branches without rewriting history.
   hashing on `conversation_id`, with a bounded-load fallback). A cache hit skips most of the
   prefill, cutting TTFT and GPU time.
 - **Prefill vs decode:** prefill (reading the prompt) is compute-heavy and bursty; decode
-  (generating tokens) is memory-bandwidth-heavy and steady. At scale, run them on separate worker
-  pools (disaggregated serving) so a 100K-token prompt does not stall everyone's decode.
+  (generating tokens) is memory-bandwidth-heavy and steady. First use **chunked prefill**: split a
+  long prompt into chunks interleaved with decode steps so a 100K-token prompt does not stall
+  everyone's decode. At scale, run them on separate worker pools (disaggregated serving).
 - **Load signal:** the router balances on queue depth and free KV-cache blocks reported by each
   worker, not on request count, because requests differ wildly in cost.
 
@@ -144,9 +151,13 @@ Each turn resends the whole conversation, so turn N costs roughly N times turn 1
 
 ### 5.5 Cancellation
 
-`POST /cancel` sets a flag in the stream buffer; the worker checks it between decode steps,
-stops, frees the sequence's KV-cache blocks and marks the message `cancelled` with the partial
-text. Freeing GPU memory immediately matters more than the HTTP response.
+- **Still queued:** `POST /cancel` removes the job from its tier queue; it never reaches a GPU.
+- **Running:** the API pushes the cancel to the owning worker (the router knows which), which
+  calls the engine's abort for that sequence and frees its KV-cache blocks at once. No polling of
+  Redis on every decode step. Freeing GPU memory matters more than the HTTP response.
+- **Cancel vs complete race:** the final status is a conditional update (`streaming → cancelled`
+  only if still `streaming`), so a cancel never overwrites a `complete` message; the partial text
+  is kept with the cancelled one.
 
 ---
 
@@ -154,10 +165,10 @@ text. Freeing GPU memory immediately matters more than the HTTP response.
 
 | Failure | What happens |
 |---|---|
-| GPU worker dies mid-generation | The router sees the stream stop; it re-runs the request on another worker from the start, and the client sees a short pause (the new tokens replace from the last committed offset, or the message restarts with a notice) |
+| GPU worker dies mid-generation | The router sees the stream stop. Another worker re-prefills the prompt plus the tokens already committed to the stream buffer and continues decoding from that offset (sampling again from scratch would produce different text). The client sees a pause, never rewritten text |
 | Stream buffer node lost | Clients reconnect; the worker republishes from its in-memory sequence; if lost entirely, the message completes in the store and shows on refresh |
 | Region out of GPUs | New conversations route to another region; continuing ones stay put unless the wait exceeds the TTFT budget (then recompute the prefix in the new region) |
-| Moderation service slow | Input check has a strict timeout and fails open for low-risk categories, closed for high-risk ones; output is checked in chunks alongside streaming |
+| Moderation service slow | Input check has a strict timeout. On timeout the category is unknown, so decide by account: fail open for established low-risk accounts (with async review of the prompt), fail closed for new or flagged accounts. Output is checked in chunks alongside streaming |
 | Bad model release | Canary on a few percent with online quality and safety metrics; automatic rollback on regressions |
 
 ---
@@ -206,5 +217,5 @@ KV-cache transfer.
 | Transport | SSE with offsets | Two-way channel | Voice or real-time tools need two-way (WebSocket/WebRTC) |
 | Generation lifecycle | Decoupled from the client connection | Some wasted tokens for abandoned chats | Cost pressure: stop after the client is gone for N seconds |
 | Routing | Prefix-cache affinity with bounded load | Perfectly even load | Cache hit rate is low (short chats) |
-| Limits | Tokens per minute per tier | Simple request counts | Never for LLMs |
+| Limits | Tokens per minute per tier | Simple request counts | Rarely; add request caps alongside token caps for abuse |
 | Long context | Summaries + recent turns | Perfect recall of old turns | Paid tier with very large context budget |

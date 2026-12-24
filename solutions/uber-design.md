@@ -44,9 +44,12 @@ the same connection carries offers to the driver.
 
 ```text
 Location index (in memory, per city shard):  cell_id → set of (driver_id, lat, lng, status, ts)
-Driver state (in memory + durable copy):     driver_id → status: available | offered | on_trip | offline, trip_id?, version
+Driver state (in memory + durable copy):     driver_id → status: available | offered | on_trip | offline,
+                                             trip_id?, offer_id?, offer_expires_at?, version
 trips (durable, e.g. Postgres or a distributed SQL store, partitioned by city):
     trip_id, rider_id, driver_id, status, pickup, dropoff, quote, timestamps, version
+    UNIQUE (driver_id) WHERE status IN ('driver_assigned', 'driver_arrived', 'in_progress')
+    UNIQUE (rider_id)  WHERE status IN ('requested', 'matching', 'driver_assigned', 'driver_arrived', 'in_progress')
 location_history (Kafka → object storage / column store):   every ping, for fares, safety and ML
 ```
 
@@ -85,13 +88,17 @@ The query is "available drivers within R km of (lat, lng)", over points that mov
 |---|---|---|---|
 | **Geohash** | Interleave lat/lng bits into a string; nearby points share prefixes | Works in any key-value store or sorted set (Redis GEO uses it) | Cells are rectangles that distort with latitude; neighbors can have very different prefixes at cell edges, so you must query the 8 neighbors |
 | **Quadtree** | Recursively split a square into four until each leaf has ≤ N points | Adapts to density (fine cells downtown, big cells in the countryside) | A tree in memory that must be rebalanced as points move; awkward to shard |
-| **S2 / H3** | Hierarchical cells on a sphere (S2 squares, H3 hexagons) with integer ids | Uniform cell sizes worldwide; H3 hexagons have equidistant neighbors and a simple "k-ring" of neighbors | Need the library; cells are a fixed grid, so hot cells need a finer resolution |
+| **S2 / H3** | Hierarchical cells on a sphere (S2 squares, H3 hexagons) with integer ids | Near-uniform cell sizes (areas vary ~2× within a level, unlike geohash, whose cell width shrinks with latitude); H3 hexagons have equidistant neighbors and a simple "k-ring" of neighbors | Need the library; cells are a fixed grid, so hot cells need a finer resolution |
 | PostGIS / R-tree | Spatial index in a database | Rich queries, exact distances | Too slow for 1.25M updates/s on a disk-based primary |
 
 **Choice: H3 cells (resolution ~8, edge ~0.5 km) in an in-memory index sharded by city.**
 A ping moves the driver from one cell set to another if the cell changed. A query takes the
-pickup cell plus its k-ring (k = 1 or 2), gathers available drivers, and filters by exact distance.
-Redis GEO (geohash in a sorted set) is a fine choice for an MVP or a single city.
+pickup cell plus its k-ring, starting at k = 1 and growing k until it has at least N candidates
+or hits a max radius (sparse areas need a wider ring), gathers available drivers, and filters by
+exact distance.
+Redis GEO (geohash in a sorted set) is a fine choice for an MVP or a single city. Sorted-set members
+cannot expire one by one, so keep a second sorted set of last-seen timestamps and periodically
+`ZREM` drivers not seen for 10 s from both sets.
 
 Why not a database: 1.25M updates/s of data that is stale in 4 s does not belong on a durable
 write path. Each update is written to the in-memory index and appended to Kafka for history.
@@ -104,12 +111,19 @@ Sharding: by city (or by large region cell). A city fits on one or a few nodes (
 1. Get candidate drivers from the k-ring, keep `available` ones, take the nearest ~10 by straight
    line, ask the ETA service for road ETAs, rank by ETA (and acceptance rate, vehicle type).
 2. **Reserve the top driver atomically**: compare-and-set on driver state from `available` to
-   `offered` with the trip id. If another matcher reserved them first, the CAS fails and we try the
-   next candidate. This is the contention point; it is the same conditional-update idea as a seat hold.
-3. Send the offer with a 15 s timeout. Accept → trip moves to `driver_assigned` and the driver to
-   `on_trip`, in a single transaction on the trip. Decline or timeout → driver back to `available`,
-   try the next candidate.
+   `offered` with the trip id, a new `offer_id` and `offer_expires_at` (now + 15 s). If another
+   matcher reserved them first, the CAS fails and we try the next candidate. This is the contention
+   point; it is the same conditional-update idea as a seat hold. A sweeper reverts expired offers to `available`.
+3. Send the offer. An accept is valid only if the driver is still `offered` with this `offer_id`, the
+   offer has not expired, and the trip is still `matching`. The **trip row is the commit point**:
+   a conditional update `matching → driver_assigned` (with driver_id) on the trip's version. The
+   driver state then moves to `on_trip`. A late or stale accept is rejected. Decline or timeout →
+   CAS the driver back to `available` (only if still on this offer), try the next candidate.
 4. The rider request is idempotent (Idempotency-Key), so a retry does not create a second ride.
+5. **Backstop in the trips DB**: driver state is in memory with async replication, so a failover can
+   lose a CAS (or an accept can race the sweeper) and offer one driver twice. The partial unique indexes in §3 make the second
+   assignment fail: one active trip per driver, and one per rider (which also stops two requests
+   from two rider devices).
 
 Alternative: **one matcher per cell** (single writer) avoids CAS conflicts entirely, at the cost
 of a hot spot in busy cells. **Batch matching** (collect requests for 2-5 s, solve a bipartite
@@ -120,7 +134,8 @@ extension.
 
 ```text
 requested → matching → driver_assigned → driver_arrived → in_progress → completed → paid
-     └────────────┴── cancelled (by rider or driver, with fee rules) ───────┘
+            └─▶ expired (no driver found)                               └─▶ payment_failed → paid (retry, new card)
+requested … driver_arrived ─▶ cancelled (by rider or driver, with fee rules)
 ```
 
 - Every transition is a conditional update with a version check, so two events racing (rider
@@ -145,7 +160,8 @@ the driver's position, and only for the duration of the trip.
 | Location node for a city dies | Replica takes over, or the index rebuilds from the next 4-8 s of pings; matching briefly sees fewer drivers |
 | ETA service slow | Fall back to straight-line distance × city speed factor; quality drops, matching continues |
 | Driver app loses connectivity | Trip state is server-side; the app resyncs on reconnect; fare uses the recorded trace filled in with the planned route |
-| Matching service crashes mid-offer | Offer has a timeout; driver CAS state expires back to `available`; the trip request is retried by a sweeper |
+| Matching service crashes mid-offer | The sweeper reverts drivers whose `offer_expires_at` has passed to `available`; trips stuck in `matching` are retried by a sweeper |
+| Driver-state node fails over | Async replica may miss a recent CAS, so a driver can be offered twice; the trips DB unique indexes reject the second assignment |
 | Hot cell (stadium) | Finer H3 resolution for that cell, batch matching, surge pricing, and a queue with honest wait times |
 | Zone failure | Stateless services across zones; trips DB with synchronous replica in another zone |
 

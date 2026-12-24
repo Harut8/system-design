@@ -10,9 +10,9 @@ the cache when it misbehaves**: rebalancing, failover, hot keys and stampedes.
 
 | Number | Value | What it decides |
 |---|---|---|
-| Throughput | 10M ops/s | At ~100K-200K ops/s per single-threaded node (more with multi-threaded I/O), roughly 50-100 primary nodes. |
-| Data | 10 TB + ~30-50% overhead (keys, pointers, fragmentation) | At ~128-256 GB usable per node, ~60-100 nodes; with 1 replica each, double that. Throughput and memory give similar node counts here. |
-| Latency | < 1 ms p99 | Clients connect directly to the node owning the key (no proxy hop), within the same zone where possible. |
+| Throughput | 10M ops/s | At ~100K-200K ops/s per single-threaded shard, at least 50-100 shards; memory sets the real count. |
+| Data | 10 TB + ~30-50% overhead (keys, pointers, fragmentation) = 13-15 TB | Keep shards at 25-50 GB: a huge single-threaded shard leaves cores idle, rebuilds slowly and risks running out of memory from fork copy-on-write during a full resync. 13-15 TB ÷ 25-50 GB ≈ **260-600 primary shards**, several per host. With 1 replica each, ~26-30 TB on ~60-120 hosts of 256-512 GB; a host never holds a replica of its own primaries. |
+| Latency | < 1 ms p99 within a zone | Clients connect directly to the shard owning the key (no proxy hop), and reads stay in the caller's zone (see 5.1). |
 | Network | 10M ops × ~1 KB average = 10 GB/s | Spread across nodes; large values are the risk, so cap value size. |
 
 ---
@@ -62,7 +62,14 @@ owns the slot map; clients cache it and refresh on redirects.
 ### 5.1 Replication and failover
 
 - Each primary has one replica in another zone, replicated asynchronously (synchronous replication
-  would double latency for a cache; losing a few recent writes is acceptable).
+  would double latency for a cache).
+- A cross-zone hop breaks "p99 < 1 ms within a zone" for callers in the other zones. Either run one
+  replicated cache per zone, send writes and invalidations to every zone and read locally
+  (Netflix EVCache style, at the cost of a copy per zone), or read from a local replica and accept
+  replication-lag staleness.
+- Async replication means failover loses recent writes, **deletes included**: a lost invalidation
+  leaves a stale value until its TTL (so TTL bounds it), and an `INCR` counter can go backwards.
+  Do not use cache `INCR` for exact counts.
 - Health checks detect a dead primary in seconds; the manager promotes the replica and updates the
   slot map. Clients get errors for a moment, refresh the map and continue.
 - Without a replica, a dead node means its share of keys miss. The real requirement is that the
@@ -72,7 +79,8 @@ owns the slot map; clients cache it and refresh on redirects.
 ### 5.2 Eviction and memory
 
 - Policies: **LRU** (recency), **LFU** (frequency, better for skewed popularity), TTL-first.
-  Approximated LRU/LFU by sampling is what Redis does; exact LRU costs a linked list per key.
+  Approximated LRU/LFU by sampling is what Redis does; exact LRU needs one doubly linked list over
+  all keys (two pointers per entry) and a list update, under contention, on every hit.
 - Memory overhead matters: small values carry tens of bytes of key and pointer overhead each, plus
   allocator fragmentation. Plan for 30-50% over raw value size and monitor fragmentation.
 - Per-tenant memory limits with separate eviction (or separate clusters for big tenants) stop one
@@ -92,19 +100,23 @@ A single key read 1M times per second overloads its node no matter how many node
 When a popular key expires, thousands of requests miss together and all hit the database.
 - **Request coalescing** (single flight): only one request per key per client process fetches from
   the database; others wait for its result.
-- **Refill lock:** a short `SET lock:key NX PX` so only one process across the fleet refills; the
-  rest serve stale data or wait briefly.
+- **Refill lock:** a short `SET lock:key <token> NX PX` so only one process across the fleet
+  refills; the rest serve stale data or wait briefly. Release it with compare-and-delete on the
+  token (a small Lua script), so a slow holder never deletes someone else's lock.
 - **Probabilistic early refresh:** refresh a key slightly before expiry with a probability that
   rises as expiry nears, so refreshes spread out.
-- **Stale-while-revalidate:** keep serving the old value while one request refreshes it.
+- **Stale-while-revalidate:** store a soft expiry inside the value and set a longer hard TTL; past
+  the soft expiry, keep serving the old value while one request refreshes it.
 - Add jitter to TTLs so keys written together do not expire together.
 
 ### 5.5 Consistency with the database
 
 Cache-aside is the default: read → miss → load from DB → `SET` with TTL. On writes, **update the
 database, then delete the cache key** (not set it). A race remains: a reader can load the old value
-just before the write and set it after the delete. Fixes: short TTLs as a bound, delete again after
-a short delay, or drive invalidation from the database's change data capture stream. Say that the
+just before the write and set it after the delete. The real fix is **leases or versioned writes**:
+the cache hands a miss a lease token and refuses its `SET` if a delete came in between (memcache
+leases), or stores a version and applies set-if-newer. Short TTLs bound what is left; change data
+capture drives invalidation. If the delete fails after the DB commit, retry it or rely on CDC. Say that the
 cache is eventually consistent by design and which data must bypass it (balances, inventory counts).
 
 ---
@@ -115,7 +127,8 @@ cache is eventually consistent by design and which data must bypass it (balances
 |---|---|
 | Node dies | Replica promoted; clients refresh slot map |
 | Whole cache cluster restarts empty | Database protection: admission control and rate limits on cache-miss traffic, gradual traffic ramp, cache warmup from a key list |
-| Network partition between zones | Clients use the nearest healthy owner; promotion requires a quorum of the manager to avoid two primaries |
+| Network partition between zones | Clients use the nearest healthy owner; promotion requires a quorum of the manager to avoid two primaries. A primary on the minority side keeps accepting writes until `cluster-node-timeout`; those writes are lost |
+| Client timeout or cancel mid-request | Close that connection, never reuse it: a late reply would answer the next request on the pipeline with another key's value. Store the key (or its hash) in the value and check it on read |
 | Big value or slow command blocks a node | Value size limits, banned commands (`KEYS *`), slow-log alerts |
 
 ---
@@ -123,7 +136,7 @@ cache is eventually consistent by design and which data must bypass it (balances
 ## 7. Security and multi-tenancy
 
 - TLS in transit, authentication per tenant, key prefixes or separate logical databases per tenant,
-  and ACLs on commands.
+  and ACLs on commands. The server enforces the tenant prefix (ACL key patterns), not the client.
 - Memory and ops/s quotas per tenant; large tenants get dedicated clusters.
 - Sensitive data: short TTLs, encryption at the application layer if the cache is shared.
 

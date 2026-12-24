@@ -14,7 +14,7 @@ CRDTs, a single owner per document, an operation log with snapshots, and real-ti
 ### Functional Requirements
 
 1. Create, open and edit rich-text documents.
-2. Up to 100 people edit one document at the same time; changes appear for others within 200 ms.
+2. Up to 100 people edit one document at the same time; changes appear for others typically within 200 ms (p99 < 500 ms).
 3. See other editors' cursors and selections.
 4. Keep working offline; changes merge when back online.
 5. Browse version history and restore an earlier version.

@@ -58,10 +58,10 @@ Schema registry, stream processing, cross-region replication (mention it).
 
 **Curveballs.** The interviewer changes one thing mid-design. The hint in italics is what a strong answer reaches for:
 
-1. A producer retries after a timeout and the message appears twice. *(Idempotent producer: producer id plus sequence numbers per partition, deduplicated by the leader.)*
+1. A producer retries after a timeout and the message appears twice. *(Idempotent producer: producer id plus sequence numbers per partition, deduplicated by the leader. That covers one producer session only; across restarts use a `transactional.id` (epoch fences zombies) or dedupe by application key.)*
 2. The partition leader dies right after acknowledging with `acks=1`. *(That message can be lost; `acks=all` with a minimum in-sync replica count prevents it.)*
-3. One consumer in a group is slow and its partitions pile up. *(More partitions or more consumers; consumer lag alerts; do not let one slow member trigger constant rebalances.)*
-4. A team wants each message processed once with per-message retry and a dead-letter queue. *(That is a work queue: per-message acks and visibility timeouts, or a retry-topic pattern on top of the log.)*
+3. One consumer in a group is slow and its partitions pile up. *(More partitions or more consumers; consumer lag alerts; do not let one slow member trigger constant rebalances: tune `max.poll.interval.ms`, static membership with `group.instance.id`.)*
+4. A team wants each message processed once with per-message retry and a dead-letter queue. *(That is a work queue: per-message acks and visibility timeouts; on Kafka 4.2+ share groups, otherwise a retry-topic pattern on top of the log.)*
 5. Disk costs explode with 1-year retention. *(Tiered storage: old segments move to object storage.)*
 
 **Must answer (security, privacy, operations):**
@@ -70,6 +70,6 @@ Schema registry, stream processing, cross-region replication (mention it).
 - Quotas so one tenant cannot saturate the cluster
 - Deleting personal data from an immutable log (compaction with tombstones, or encryption with per-user keys)
 
-**Phase it (MVP → Growth → Scale):** MVP: one broker writing segments to disk, offsets per consumer group. Growth: partitions across brokers, leader/follower replication with an in-sync set, a controller for metadata, consumer group coordinator. Scale: rack/zone-aware placement, idempotent producers and transactions, tiered storage, quotas, cross-region mirroring.
+**Phase it (MVP → Growth → Scale):** MVP: one broker writing segments to disk, offsets per consumer group. Growth: partitions across brokers, leader/follower replication with an in-sync set, a controller for metadata, consumer group coordinator, idempotent producers (`acks=all` + idempotence is the default since Kafka 3.0). Scale: rack/zone-aware placement, transactions, tiered storage, quotas, cross-region mirroring.
 
 Score yourself with the [rubric](README.md#scoring-rubric).

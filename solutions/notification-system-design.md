@@ -11,7 +11,7 @@ waits behind the bulk.
 | Number | Value | What it decides |
 |---|---|---|
 | Volume | 1B/day ≈ 11.5K/s average | Queues and stateless workers; easy at average. |
-| Broadcast | 100M users in 30 min ≈ **55K/s** on top of normal traffic | Bulk sending dominates peak load; provider rate limits become the real ceiling. |
+| Broadcast | 100M users in 30 min ≈ **55K/s** on top of normal traffic | Bulk sending dominates peak load; provider rate limits become the real ceiling. FCM's default quota is 600K messages/minute per project (~10K/s), well below a blast's Android share (~27K/s if half the users are on Android). |
 | Transactional latency | < 2 s to the provider | Its own queue and workers, never shared with bulk. |
 | Providers | APNs, FCM, 1-2 email providers, 2 SMS providers | External rate limits, outages, and per-message cost (SMS is expensive). |
 
@@ -36,6 +36,8 @@ GET /notifications/{id}         status and per-channel counts
 ```
 
 Each calling team has an API key with a quota and an allowed list of categories and segments.
+The API validates `data` against the template's variables before returning 202, so a missing
+variable fails the call instead of failing later in the workers.
 
 ---
 
@@ -46,9 +48,13 @@ preferences      (user_id, category, channel) → enabled; quiet_hours; timezone
 consents         (user_id, channel, source, ts)                 proof of opt-in (email/SMS)
 devices          (user_id, device_id) → push_token, platform, last_seen, valid
 templates        (template_id, version, locale) → title, body, allowed variables
-notifications    (notification_id PK, idempotency_key UNIQUE, team, category, priority, status, counts)
-deliveries       (notification_id, user_id, channel) PK → status, provider, provider_msg_id, attempts, ts
+notifications    (notification_id PK, UNIQUE (team, idempotency_key), category, priority, status, counts)
+outbox           (id, notification_id, payload)        written in the same transaction; relayed to Kafka
+deliveries       (notification_id, user_id, channel) PK → status (sending|sent|failed), lease_until,
+                                                         provider, provider_msg_id, attempts, ts
 inbox            (user_id, created_at, notification_id) → read/unread       in-app channel
+broadcasts       (broadcast_id, segment_id, created_at, expires_at)  one row per blast; merged into
+                                                         the inbox at read time, not 100M inbox rows
 ```
 
 `deliveries` is high volume; keep it in a wide-column store with a TTL (for example 90 days) and
@@ -59,24 +65,25 @@ roll up stats to `notifications`.
 ## 4. High-level design
 
 ```text
- Teams ─▶ ┌──────────────┐  validate, quota, dedup   ┌───────────────────────────────────┐
-          │ Notification │──────────────────────────▶│ Kafka topics by priority          │
-          │ API          │                           │ transactional | normal | bulk     │
-          └──────┬───────┘                           └───────┬─────────────────┬─────────┘
-                 │ segment / scheduled                        │                 │
-                 ▼                                            ▼                 ▼
-          ┌──────────────┐ expand segment in batches   ┌─────────────────────────────────┐
-          │ Scheduler +  │────────────────────────────▶│ Router workers                  │
-          │ fan-out      │  (per time zone at send_at) │ prefs + quiet hours + caps      │
-          └──────────────┘                             │ → render template → per-channel │
-                                                       └──┬────────┬────────┬────────┬───┘
-                                                          ▼        ▼        ▼        ▼
-                                                       push q   email q   sms q   inbox write
-                                                          │        │        │
-                                                   provider adapters with rate limiters,
-                                                   circuit breakers, failover ──▶ APNs/FCM, email, SMS
-                                                          │
-                                         provider callbacks (delivered, bounced, invalid token) ──▶ deliveries, devices
+ Teams ─▶ ┌──────────────┐ validate, quota, template ┌────────────────┐ relay ┌────────────────────────────┐
+          │ Notification │── one transaction → 202 ─▶│ notifications  │──────▶│ Kafka topics by priority   │
+          │ API          │                           │ + outbox       │       │ transactional|normal|bulk  │
+          └──────┬───────┘                           └────────────────┘       └─────────────┬──────────────┘
+                 │ segment / scheduled                                                      ▼
+                 ▼                                                          ┌────────────────────────────────┐
+          ┌──────────────┐ expand segment in batches                        │ Router pools, one per priority │
+          │ Scheduler +  │─────────────────────────────────────────────────▶│ prefs + quiet hours + caps     │
+          │ fan-out      │  (per IANA time zone at send_at)                 │ → render → queue               │
+          └──────────────┘                                                  └───────────────┬────────────────┘
+                                                                                            ▼
+                               queues per (channel, priority): push.tx · push.bulk · email.tx · email.bulk
+                                                                sms.tx · sms.bulk · inbox write
+                                                                                            │
+                     provider adapters per (channel, priority): rate limiters, circuit breakers,
+                     failover, retry/delay topics ──▶ APNs/FCM, email, SMS
+                       ├─ send response: accepted, invalid token (APNs 410, FCM UNREGISTERED) ──▶ deliveries, devices
+                       ├─ email/SMS webhooks: delivered, bounced, complaint, STOP ──▶ deliveries, suppressions
+                       └─ push delivered/opened: acks from the app's client SDK ──▶ deliveries
 ```
 
 ---
@@ -85,8 +92,9 @@ roll up stats to `notifications`.
 
 ### 5.1 Priorities and isolation
 
-- Separate topics **and separate worker pools** per priority. A worker pool for transactional
-  traffic is never busy with bulk.
+- Separate topics, **separate router pools** and separate per-(channel, priority) queues and
+  adapter workers. A bulk push backlog never sits in front of a 2FA push, and a transactional
+  pool is never busy with bulk.
 - Provider rate limits are split: reserve part of each provider's limit for transactional sends.
   Bulk uses what is left and backs off first.
 - Bulk sends are paced by a token bucket per provider; if a blast would exceed the 30-minute
@@ -94,33 +102,58 @@ roll up stats to `notifications`.
 
 ### 5.2 Providers: limits, retries, failover
 
-- Each channel adapter holds a **rate limiter** matching the provider's published limits and a
-  **circuit breaker**. On repeated errors it opens, and critical messages fail over to the second
-  provider (SMS, email). Push has one provider per platform, so it can only retry.
-- Retries with exponential backoff and full jitter for retriable errors (timeouts, 429, 5xx);
-  give up after a deadline that depends on the category (a 2FA code older than 5 minutes is useless).
-- Permanent errors update state: APNs/FCM "unregistered token" → mark the device invalid; email
-  hard bounce → suppress the address; SMS opt-out reply → disable SMS for that user.
+- Each channel adapter holds a **rate limiter** matching the provider's limits and a **circuit
+  breaker**. On repeated errors it opens, and critical messages fail over to the second provider
+  (SMS, email). Push has one provider per platform, so it can only retry.
+- **Push quotas:** FCM allows 600K messages/minute per project by default (~10K/s); a standard
+  request adds at most 25%. For blasts, request a temporary increase through Firebase support
+  weeks ahead, or stretch Android delivery (50M Android users at 10K/s ≈ 83 minutes). APNs
+  publishes no numeric limit; watch for its throttling errors.
+- Retries with exponential backoff and full jitter for retriable errors (timeouts, 429, 5xx), via
+  **retry/delay topics** (for example 1 min, 10 min), never by sleeping in the consumer, which
+  blocks the partition. Give up after a deadline that depends on the category (a 2FA code older
+  than 5 minutes is useless).
+- **2FA failover** to the second SMS provider happens only after a timeout with no delivery
+  receipt, and resends the **same code**, so a user who gets both messages still has a valid code.
+- Permanent errors update state: APNs/FCM invalid token (returned in the send response) → mark the
+  device invalid; email hard bounce or complaint → suppress the address; SMS STOP reply → disable
+  SMS for that user.
+- **Tracking:** APNs and FCM send no delivery callbacks; "delivered" and "opened" for push come
+  from acks in the app's client SDK. Email providers send webhooks for delivered, bounced and
+  complaint; email opens (tracking pixel) are approximate, since Apple Mail Privacy Protection
+  preloads images. SMS providers send delivery receipts.
 
 ### 5.3 Segments and time-zone scheduling
 
 - A segment is a query over user data. The fan-out service resolves it in batches (for example
   10K user ids per message) from a precomputed segment table, and enqueues batches, so one blast
   is many small jobs that can be paced and resumed.
-- For "9 am local time", the scheduler splits recipients by time zone and creates one scheduled
-  job per zone, fired by the [job scheduler](../solutions/job-scheduler-postgres-deep-dive.md).
+- For "9 am local time", the scheduler creates one scheduled job per **IANA time zone** (for
+  example `Europe/Berlin`), not per UTC offset, so DST and :30/:45 offsets come out right; jobs are
+  fired by the [job scheduler](../solutions/job-scheduler-postgres-deep-dive.md). Each job resolves
+  the segment **at fire time**, so new users join and moved users land in their current zone.
 - Preferences and unsubscribes are checked **at send time** by the router, so a user who
   unsubscribes during a blast is not messaged.
+- **Quiet hours:** normal and bulk messages are deferred to the end of the user's quiet window,
+  and dropped if their expiry passes first; transactional messages (2FA, password reset) bypass
+  quiet hours.
+- **Broadcast inbox:** a blast writes one `broadcasts` row; the inbox read merges the broadcasts
+  matching the user's segments with their personal rows, instead of writing 100M inbox rows.
 
 ### 5.4 Dedup and frequency caps
 
-- The API stores `idempotency_key` with a unique constraint, so a caller retry cannot create a
-  second notification.
-- Workers record `(notification_id, user_id, channel)` before calling the provider; a redelivered
-  queue message finds the row and skips. Provider calls themselves are at-least-once, so very
-  rare duplicates remain possible; say so.
+- The API stores `idempotency_key` with a unique constraint on `(team, idempotency_key)`, so a
+  caller retry cannot create a second notification. The row and an **outbox** row are written in
+  one transaction and a relay publishes the outbox to Kafka, so a crash between the database write
+  and the Kafka write cannot drop an accepted notification.
+- Workers insert the `(notification_id, user_id, channel)` row as `sending` with a short lease
+  before calling the provider, and mark it `sent` once the provider accepts. A redelivered queue
+  message skips a `sent` row and resends a `sending` row whose lease has expired (the worker died
+  mid-call). Skipping on the row alone would lose a message when a worker crashes after the insert;
+  the lease trades that for a very rare duplicate, so say so.
 - **Frequency caps** per user and category (for example at most 3 marketing pushes a day) kept in
-  Redis counters with daily expiry; transactional categories are exempt.
+  Redis counters with daily expiry: `INCR` first, then compare with the cap and skip if over, so
+  concurrent workers cannot both pass a read-then-write check. Transactional categories are exempt.
 
 ---
 
@@ -129,9 +162,9 @@ roll up stats to `notifications`.
 | Failure | What happens |
 |---|---|
 | Provider outage | Breaker opens; critical traffic fails over; bulk pauses and resumes later |
-| Worker crash | Kafka redelivers; dedup on deliveries prevents double sends in practice |
+| Worker crash | Kafka redelivers; the `sending`/`sent` lease on deliveries resends unfinished sends and skips finished ones |
 | Kafka lag on bulk | Bulk is late; transactional unaffected by design |
-| Template error (missing variable) | Render fails validation at send time; the notification is rejected for that template version, not sent with blanks |
+| Template error (missing variable) | Caught at accept time before the 202; if a render still fails at send time, that delivery fails, never sent with blanks |
 | Runaway caller | Per-team quotas and a manual kill switch per notification and per team |
 
 ---
@@ -145,6 +178,13 @@ roll up stats to `notifications`.
   everyone".
 - Templates limit which personal fields they can include; no sensitive data in push text shown on
   lock screens.
+- **SMS pumping (toll fraud):** bots trigger 2FA SMS to premium numbers. Rate-limit per phone,
+  IP and account, block high-risk country prefixes, and alert on conversion (codes sent vs used).
+- **Email deliverability:** Gmail and Yahoo bulk-sender rules require SPF, DKIM and DMARC,
+  RFC 8058 one-click unsubscribe and a low spam-complaint rate. Subscribe to complaint feedback
+  loops and suppress complainers; warm up new sending IPs gradually.
+- **SMS quiet hours:** TCPA rules limit marketing texts to daytime in the recipient's local time,
+  so marketing SMS always goes through quiet-hours deferral.
 
 ---
 

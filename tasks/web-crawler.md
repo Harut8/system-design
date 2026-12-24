@@ -58,7 +58,7 @@ image and video crawling.
 
 **Curveballs.** The interviewer changes one thing mid-design. The hint in italics is what a strong answer reaches for:
 
-1. One site has 500M pages and you may fetch it once per second. *(Per-host queues make it a long tail; prioritize within the host; the rest of the crawl is not blocked.)*
+1. One site has 500M pages and you may fetch it once per second. *(500M pages at 1/s ≈ 16 years: ask the site for a higher rate, use its sitemaps, prioritize within the host; per-host queues keep the rest of the crawl unblocked.)*
 2. A calendar page links to the next day forever. *(Trap detection: URL depth and pattern limits, per-host page budgets.)*
 3. The same article appears under 50 URLs with tracking parameters. *(URL normalization, canonical tags, content fingerprints such as SimHash.)*
 4. A fetcher node dies holding 100K leased URLs. *(Leases expire and the URLs return to the frontier.)*

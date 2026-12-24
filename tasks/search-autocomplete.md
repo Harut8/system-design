@@ -55,7 +55,7 @@ The search results page, spelling correction beyond simple fuzzy matching, ads i
 
 **Curveballs.** The interviewer changes one thing mid-design. The hint in italics is what a strong answer reaches for:
 
-1. Every keystroke sends a request. *(Client debounce, browser cache, prefetching the next level, CDN for short prefixes.)*
+1. Every keystroke sends a request. *(Client debounce, browser cache, returning the next level's lists in the same response, CDN for short prefixes.)*
 2. The prefix "a" has 50M completions. *(Top-K is precomputed per node; never compute at query time.)*
 3. A celebrity dies and the term must appear within minutes. *(Streaming counts over a short window merged with the daily index.)*
 4. One shard gets all prefixes starting with "s". *(Split by prefix ranges based on traffic, not by first letter.)*

@@ -72,6 +72,6 @@ Voice and video calls, payments, channels with millions of followers, message se
 - Spam and forwarding abuse without reading content
 - How you deploy a new gateway version without disconnecting 200M people at once
 
-**Phase it (MVP → Growth → Scale):** MVP: WebSocket servers, Postgres message table, Redis user → server map. Growth: Cassandra-style message store partitioned by conversation, per-device inboxes, push notifications, media via object storage. Scale: millions of connections per region, multi-region with home regions, E2EE with multi-device key management.
+**Phase it (MVP → Growth → Scale):** MVP: WebSocket servers, Postgres message table, Redis user → server map. Growth: Cassandra-style message store partitioned by conversation, per-device delivery cursors, push notifications, media via object storage. Scale: millions of connections per region, multi-region with home regions, E2EE with multi-device key management.
 
 Score yourself with the [rubric](README.md#scoring-rubric).

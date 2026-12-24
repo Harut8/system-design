@@ -29,7 +29,7 @@ when everything else is on fire.
 | Sample rate | One sample per series every 15 s ≈ 6.7M samples/s |
 | Logs | 10 TB/day |
 | Query latency | Dashboard queries p99 under 2 s over the last 24 hours |
-| Alert evaluation | Every 30-60 s; an alert fires within 2 minutes of the condition |
+| Alert evaluation | Every 30-60 s (30 s for paging rules); an alert fires within 2 minutes of the condition |
 | Availability | Alerting must keep working during partial outages of the platform itself |
 
 ### Out of Scope

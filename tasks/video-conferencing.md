@@ -59,7 +59,7 @@ Codec internals, noise suppression models, phone dial-in (mention it).
 1. A corporate firewall blocks all UDP. *(TURN relay over TCP/TLS on port 443; worse latency, but it connects.)*
 2. One participant on 3G slows the meeting for everyone. *(SFU forwards a lower simulcast layer only to that receiver; the sender is not asked to lower quality for all.)*
 3. Participants in Tokyo and New York share a meeting. *(Each connects to a nearby SFU; SFUs cascade between regions over a backbone.)*
-4. The media server hosting a meeting crashes. *(Clients detect the loss, signaling moves the meeting to another SFU, ICE restart, a few seconds of freeze.)*
+4. The media server hosting a meeting crashes. *(Detect in 2-3 s from SFU health checks or lost media, not ICE consent timeouts; signaling assigns another SFU; clients set up a fresh connection with a new DTLS handshake, since an ICE restart cannot change servers; subscriptions rebuilt from signaling; a few seconds of freeze.)*
 5. Customers demand end-to-end encryption. *(Encrypt media frames on the client so the SFU forwards ciphertext; cloud recording and server features change.)*
 
 **Must answer (security, privacy, operations):**

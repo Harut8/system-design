@@ -13,7 +13,8 @@ For Kafka specifics see the [Kafka chapter](../distributed-systems/07-kafka-and-
 | Ingress | 1M msg/s × 1 KB = 1 GB/s | With replication factor 3, 3 GB/s of disk writes and 2 GB/s of replica traffic across the cluster. |
 | Egress | 3 GB/s to consumers | Reads should come from the OS page cache for recent data; sequential I/O everywhere. |
 | Retention | 7 days | 1 GB/s × 604,800 s × 3 replicas ≈ **1.8 PB** of disk. Tiered storage changes this sharply. |
-| Brokers | At ~100-200 MB/s of produce per broker, roughly 15-30 brokers, more for disk | Partitions spread across them; each broker leads some and follows others. |
+| Brokers (I/O) | ~100-200 MB/s of total disk writes (leader + follower) per broker → 3 GB/s ÷ that ≈ 15-30 brokers | Partitions spread across them; each broker leads some and follows others. |
+| Brokers (disk) | 1.8 PB ÷ ~20 TB per broker ≈ **90 brokers** | Disk, not I/O, sets the broker count until tiered storage moves old segments to object storage. |
 
 ---
 
@@ -36,14 +37,15 @@ Clients fetch cluster metadata (which broker leads which partition) and talk to 
     00000000000000000000.log        segment: records appended in order
     00000000000000000000.index      sparse offset → byte position
     00000000000000000000.timeindex  timestamp → offset
-    00000000000003500000.log        next segment (rolled at 1 GB or 1 hour)
+    00000000000001000000.log        next segment (rolled at 1 GB or 1 hour; ~1M records of 1 KB)
 ```
 
 - Appends only, to the active segment. Reads are sequential from an offset.
 - **Retention** deletes whole old segments (cheap), never individual messages.
 - **Compaction** rewrites old segments keeping the last record per key (for changelog topics).
 - The OS page cache serves recent reads; zero-copy (`sendfile`) sends file bytes straight to the
-  socket. This is why a log broker can push GB/s on ordinary disks.
+  socket. This is why a log broker can push GB/s on ordinary disks. With TLS the bytes must be
+  encrypted in user space, so zero-copy is lost: budget broker CPU for TLS.
 
 ---
 
@@ -79,13 +81,15 @@ Clients fetch cluster metadata (which broker leads which partition) and talk to 
 
 - Each partition has a **leader** and followers on other brokers (in other zones). Followers fetch
   from the leader. Followers that are caught up form the **in-sync replica set (ISR)**.
-- The **high watermark** is the highest offset replicated to all ISR members; consumers only see
-  messages below it, so they never read something that could disappear in a failover.
+- The **high watermark** is one past the last offset replicated to all ISR members; consumers only
+  see messages below it. That protects them in a clean failover (ISR ≥ 2, unclean election off).
+  If the ISR has shrunk to the leader alone, `acks=1` data is visible at once and can still be lost.
 - Producer `acks`:
-  - `acks=0`: fire and forget (at-most-once).
+  - `acks=0`: fire and forget (at-most-once, with `retries=0`).
   - `acks=1`: leader wrote it; lost if the leader dies before followers copy it.
-  - `acks=all` with `min.insync.replicas=2`: written by at least 2 replicas before the ack.
-    This is the durability setting for anything that matters.
+  - `acks=all`: acked once every current ISR member has it; refused if the ISR is below
+    `min.insync.replicas` (set 2). The default since Kafka 3.0, with idempotence on. The ack means
+    the page cache, not fsync: durability comes from replicas in separate zones.
 - **Leader election:** the controller (backed by a Raft quorum for metadata) watches broker
   liveness and promotes an ISR member when a leader dies. Electing a replica outside the ISR
   ("unclean") trades data loss for availability; keep it off by default.
@@ -103,9 +107,13 @@ Clients fetch cluster metadata (which broker leads which partition) and talk to 
 
 | Guarantee | How |
 |---|---|
-| At-most-once | Commit offset before processing; `acks=0/1` |
+| At-most-once | Commit offset before processing; `acks=0/1` with `retries=0` |
 | At-least-once (default) | `acks=all`, retries, commit after processing; consumers must be idempotent |
-| Exactly-once (within the log) | **Idempotent producer** (producer id + per-partition sequence; leader drops duplicates) plus **transactions** that write output messages and consumer offsets atomically, read with `read_committed` |
+| Exactly-once (within the log) | **Idempotent producer** (producer id + epoch + per-partition sequence; leader drops duplicates) plus **transactions** that write output messages and consumer offsets atomically, read with `read_committed` |
+
+Idempotence dedupes only within one producer session: a restarted producer gets a new id, so its
+re-sends are duplicates unless it uses a `transactional.id` (same id, bumped epoch, which also fences
+the old "zombie" instance) or the consumer dedupes by an application key.
 
 Exactly-once stops at the log's edge: writing to an external database still needs idempotent
 writes (upsert by key) or the outbox pattern.
@@ -115,8 +123,10 @@ writes (upsert by key) or the outbox pattern.
 A log is great for fan-out to many consumer groups, replay and ordering. A **work queue**
 (RabbitMQ, SQS) is better when each message is a task: per-message acks, a visibility timeout and
 redelivery, per-message retry counts, a dead-letter queue, priorities, and consumers that scale
-past the partition count. On a log you emulate this with retry topics and a DLQ topic; say which
-model the use case needs instead of forcing one.
+past the partition count. Kafka 4.2+ **share groups** (KIP-932, "Queues for Kafka") give queue
+semantics on a topic: per-record acks, delivery counts, consumers beyond the partition count.
+Otherwise you emulate it with retry topics and a DLQ topic. Say which model the use case needs
+instead of forcing one.
 
 ---
 
@@ -129,7 +139,8 @@ model the use case needs instead of forcing one.
 | Slow follower | Drops out of the ISR; if the ISR shrinks below the minimum, `acks=all` writes fail rather than becoming unsafe |
 | Disk full | Retention by size as a backstop; per-tenant quotas; alerts long before |
 | Consumer crash | Rebalance; its partitions resume from committed offsets (some reprocessing) |
-| Metadata quorum loses a node | Raft keeps working with a majority |
+| Slow consumer | Raise `max.poll.interval.ms` above worst-case batch time; static membership (`group.instance.id`) so restarts don't rebalance |
+| Metadata quorum loses a node | Raft keeps working with a majority; spread the 3 (or 5) controllers across 3 zones |
 
 ---
 
@@ -139,6 +150,9 @@ model the use case needs instead of forcing one.
 - **Quotas** on produce and fetch bytes per client so a runaway producer gets throttled, not the cluster.
 - Personal data in an immutable log: use compacted topics with tombstones for deletable data, or
   encrypt per user and delete the key (crypto-shredding); keep retention short where possible.
+  A tombstone only removes data after compaction runs (bounded by `max.compaction.lag.ms`) and is
+  itself kept for `delete.retention.ms`: set both to meet the legal deadline. Tiered storage does
+  not support compacted topics, so those stay on local disk.
 
 ---
 
@@ -147,8 +161,8 @@ model the use case needs instead of forcing one.
 | Phase | Build | Signal to move on |
 |---|---|---|
 | MVP | Single broker, segment files, consumer offsets | Throughput or durability limits |
-| Growth | Partitions across brokers, replication with ISR, controller, group coordinator | Disk cost, multi-tenant noise |
-| Scale | Zone-aware placement, idempotent producer and transactions, tiered storage, quotas, cross-region mirroring | |
+| Growth | Partitions across brokers, replication with ISR, controller, group coordinator, `acks=all` + idempotent producer (the default) | Disk cost, multi-tenant noise |
+| Scale | Zone-aware placement, transactions, tiered storage, quotas, cross-region mirroring | |
 
 ---
 

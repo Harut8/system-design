@@ -1,8 +1,8 @@
 # Video Conferencing (Zoom): Design Document
 
 An interview-length design for the [video conferencing task](../tasks/video-conferencing.md).
-The pattern is **real-time media**: UDP, NAT traversal, servers that forward packets instead of
-processing them, and quality chosen per receiver.
+The pattern is **real-time media**: UDP, NAT traversal, servers that forward packets (decrypting
+and re-encrypting SRTP per hop, but never decoding or mixing video), and quality chosen per receiver.
 
 ---
 
@@ -13,8 +13,9 @@ processing them, and quality chosen per receiver.
 | Upload per participant | ~1.5-2.5 Mbps with simulcast (three video layers) + ~50 kbps audio | Senders send each layer once to a server, not once per receiver. |
 | Download per participant | ~2-4 Mbps (speaker in HD, thumbnails small) | Each receiver gets a custom mix of layers. |
 | Total egress | 10M participants × ~3 Mbps ≈ **30 Tbps** | Media servers are a large, network-bound fleet placed near users; bandwidth is the main cost. |
-| Per media server | ~10-25 Gbps NIC → a few thousand participants each | Thousands of media servers across regions. |
+| Per media server | ~10-25 Gbps NIC → a few thousand participants each, often fewer: packets per second and per-receiver SRTP re-encryption limit a server before the NIC does | Thousands of media servers across regions; load-test packets/s, not just bandwidth. |
 | Latency budget | < 200 ms mouth to ear | Media over UDP, servers in the same region as users, no transcoding in the path. |
+| Join time | < 3 s | Auth and SFU assignment (~0.3 s), ICE + DTLS (a few round trips, ~0.5 s), first keyframe. Gather ICE candidates while signaling runs, request a keyframe at once on subscribe, and play audio first. |
 
 ---
 
@@ -24,8 +25,11 @@ processing them, and quality chosen per receiver.
   with DTLS). Audio with Opus; video with VP8/VP9/AV1 or H.264.
 - **Signaling** (who is in the meeting, offers and answers describing media) is not part of
   WebRTC; we run it over WebSocket.
-- **ICE** finds a working network path: direct, via a **STUN** server (learn your public address
-  behind NAT), or via a **TURN** relay when nothing else works.
+- **ICE** finds a working network path: direct, through the NAT using the public address learned
+  from a **STUN** server, or relayed via a **TURN** server when nothing else works. Media never
+  flows through STUN.
+- **In-meeting chat** goes over the signaling WebSocket (small, ordered, needs reliability, not
+  low latency) and is stored with the meeting.
 
 ---
 
@@ -78,6 +82,12 @@ every region.
 - **SVC (scalable video coding)** is the layered alternative: one stream with layers the SFU can drop.
 - **Bandwidth estimation** from RTCP feedback (packet loss, delay) tells the SFU how much each
   receiver can take; it switches layers at keyframes.
+- **Pause unwatched layers:** in a 1,000-person meeting most senders are thumbnails or off
+  screen. The SFU tells each sender which layers anyone is watching, and the sender stops
+  encoding and uploading the rest.
+- **Keyframe requests:** switching a receiver up needs a keyframe from the sender (a PLI/FIR
+  request). Many receivers switching at once would storm the sender, so the SFU combines
+  requests per sender and rate-limits them (for example at most one per second).
 - **Audio first:** audio is small and matters most; under congestion, drop video layers before
   audio, and protect audio with forward error correction.
 - **Active speaker:** the SFU tracks audio levels and forwards only the top few speakers' audio
@@ -101,7 +111,7 @@ who are promoted to speak are moved into the SFU path.
 
 | Failure | What happens |
 |---|---|
-| SFU crash | Clients see media stop; signaling assigns another SFU; ICE restart; a few seconds of freeze |
+| SFU crash | Signaling detects it through SFU health checks, or the client sees ICE disconnected or no media for 2-3 s (ICE consent expiry alone takes ~30 s). The new SFU has a new DTLS certificate, so an ICE restart is not enough: the client sets up a fresh connection (new offer/answer and DTLS handshake). Subscriptions are rebuilt from meeting state in signaling, and keyframe requests are rate-limited. A few seconds of freeze. |
 | Packet loss | NACK retransmission for video, FEC for audio, lower layers chosen |
 | Region overload | Signaling routes new meetings to the next region; latency rises but meetings start |
 | Signaling outage | Ongoing media continues (it does not pass through signaling); joins fail until it recovers |
@@ -113,8 +123,10 @@ who are promoted to speak are moved into the SFU path.
 - Meeting access: unguessable meeting ids, passcodes, waiting rooms, host controls (lock, remove).
 - Media is always encrypted on the wire (SRTP). The SFU can decrypt in the default mode.
 - **End-to-end encryption:** clients encrypt frames with keys the server never sees (for example
-  with SFrame), so the SFU forwards ciphertext using unencrypted headers. Cloud recording,
-  live transcription and phone dial-in no longer work in that mode; say so.
+  with SFrame), so the SFU forwards ciphertext using unencrypted headers. It cannot read the codec
+  payload, so layer switching needs layer information in an RTP header extension (for example
+  the AV1 Dependency Descriptor). Keys rotate whenever someone joins or leaves (for example with
+  MLS). Cloud recording, live transcription and phone dial-in no longer work in that mode; say so.
 - Recording needs a visible indicator and consent; recordings are access-controlled with retention.
 
 ---

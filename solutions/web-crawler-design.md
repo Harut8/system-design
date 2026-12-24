@@ -44,6 +44,20 @@ and priority at the same time.
           URL state DB: url → last_fetch, status, content_hash, change_rate, next_fetch
 ```
 
+**Data model:**
+
+```text
+frontier      per frontier node, on disk or in a replicated log:
+                front queues (priority band → url_ids)
+                back queues  (host → url_ids), host heap (host → next_allowed_at), ip → next_allowed_at
+                leases       (host, fetcher_id, lease_token, expires_at)
+url_state     KV keyed by normalized-URL hash, partitioned by host: url, host, priority, status,
+              last_fetch, http_status, etag/last_modified, content_hash, simhash, change_rate, next_fetch
+host_state    host → robots.txt (+ fetched_at), crawl delay, error/backoff state, page budget
+content       object storage, WARC-like files by crawl date: url, fetch time, headers, body;
+              the url_state row points to (file, offset)
+```
+
 ---
 
 ## 3. Deep dives
@@ -58,23 +72,33 @@ The classic structure (from the Mercator crawler) has two layers:
 - **Back queues by host.** A router moves URLs from front queues into per-host back queues. Each
   host has a "next allowed fetch time" in a heap. A fetcher pops the host whose time has come,
   takes one URL (or a small batch over a kept-alive connection), and the host's next time is set
-  to now + crawl delay.
+  to now + crawl delay. A fetcher holding a batch **paces it at the crawl delay**; it never fires
+  the batch back-to-back.
 
 This guarantees politeness (one host is never hammered) while high-priority URLs still go first
 within the hosts that are ready.
 
 Distribution: partition the frontier **by host** (hash of the registrable domain) across frontier
 nodes. All URLs of a host live on one node, so its politeness is enforced locally without
-coordination. Fetchers pull leased batches from frontier nodes; a lease that expires returns the
-URLs to the queue.
+coordination. Fetchers lease **a host** (with a batch of its URLs) from frontier nodes; while the
+lease is held no other fetcher gets that host. The lease is at least batch size × crawl delay +
+timeouts, renewed by heartbeat, so a slow fetcher does not lose it and cause parallel fetches. A
+lease that expires returns the URLs to the queue; results commit with the lease's fencing token,
+so a late write from the old holder is rejected.
+
+Shared hosting puts thousands of hosts behind one IP, so politeness per host is not enough: also
+limit requests per **resolved IP** (a second "next allowed time" keyed by IP).
 
 ### 3.2 Deduplication
 
 - **URL normalization** before checking: lowercase host, remove default ports and fragments,
-  sort and strip tracking parameters (`utm_*`), resolve relative paths, respect `rel=canonical`.
+  sort and strip tracking parameters (`utm_*`), resolve relative paths. `rel=canonical` is known
+  only after fetching and can be spoofed across domains, so apply it at the content-dedup stage
+  and only for same-site targets.
 - **Seen-URL set:** an exact store (key-value, partitioned like the frontier) with a Bloom filter
-  in front to answer most "never seen" checks in memory. A Bloom false positive means a URL is
-  wrongly skipped, which is acceptable at a tiny rate for a crawler.
+  in front. A Bloom **negative** means definitely new: skip the exact lookup. A Bloom **positive**
+  may be false, so confirm it in the exact store. New URLs need no disk read (only the insert), and none are
+  wrongly skipped; only a Bloom-only design (no exact store) loses URLs to false positives.
 - **Content dedup:** an exact hash catches identical pages; **SimHash** (a 64-bit fingerprint
   where similar documents differ in few bits) catches near-duplicates such as the same article
   with different ads. Index fingerprints so "within 3 bits" lookups are fast.
@@ -83,8 +107,18 @@ URLs to the queue.
 
 - DNS resolution is a hidden bottleneck; run a local caching resolver per fetcher pool and cache
   results by TTL.
-- Fetch `robots.txt` per host before any page, cache it for about a day, and obey `Disallow`,
-  `Crawl-delay` and user-agent-specific rules (including rules aimed at AI crawlers).
+- Fetch `robots.txt` per origin (scheme + host + port) before any page and obey `Disallow`,
+  `Allow` and user-agent-specific rules (including rules aimed at AI crawlers). RFC 9309 rules:
+
+  | Case | Rule |
+  |---|---|
+  | 4xx (missing) | No restrictions: crawl allowed |
+  | 5xx or unreachable | Assume everything is disallowed; after a long outage (e.g. 30 days) use a cached copy or treat it as missing |
+  | Redirects | Follow at least 5 |
+  | Size | Parse limit of at least 500 KiB (Google stops at 500 KiB) |
+  | Cache | At most 24 h, unless the file is unreachable |
+
+  `Crawl-delay` is not in the standard (Google ignores it); honoring it is a politeness choice.
 - Fetchers are asynchronous (thousands of concurrent requests per node), with per-request
   timeouts, size limits and a cap on redirects.
 - Identify the crawler with a clear User-Agent and a page explaining it; publish IP ranges so
@@ -106,8 +140,8 @@ URLs to the queue.
 | Failure | What happens |
 |---|---|
 | Fetcher node dies | Its leased URLs return to the frontier when leases expire |
-| Frontier node dies | Frontier state is persisted (queues on disk or in a replicated log) and recovered; at most the last checkpoint interval is replayed, dedup absorbs repeats |
-| A site is slow or erroring | Back off that host exponentially; mark it unhealthy; do not let it occupy fetcher connections |
+| Frontier node dies | Frontier state is persisted (queues on disk or in a replicated log) and recovered; at most the last checkpoint interval is replayed. Replayed inserts are already in the seen-set, so replay bypasses the seen-check (or the seen-set and frontier are checkpointed from the same log); otherwise those URLs are lost |
+| A site is slow or erroring | Back off that host exponentially (honor `Retry-After` on 429 and 503); mark it unhealthy; do not let it occupy fetcher connections |
 | Parser crash on bad HTML | Parsers are sandboxed and stateless; the page is marked failed and skipped |
 
 ---
@@ -115,7 +149,9 @@ URLs to the queue.
 ## 5. Safety and being a good citizen
 
 - Block fetches to private and internal IP ranges and to cloud metadata addresses after DNS
-  resolution (a public hostname can resolve to an internal address).
+  resolution (a public hostname can resolve to an internal address). Connect to the IP that was
+  checked, not the hostname again (DNS rebinding); re-check every redirect hop; cover IPv6
+  (`::ffff:`-mapped IPv4, `fc00::/7`, `fe80::/10`) and decimal or octal IP literals.
 - Limit decompressed size to stop compression bombs.
 - Honor opt-out signals and removal requests; keep a suppression list that the frontier checks.
 - Personal data in crawled pages follows the downstream product's retention and deletion rules.

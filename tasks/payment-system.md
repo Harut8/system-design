@@ -55,7 +55,7 @@ Fraud model internals, tax calculation, building a PSP or card network connectio
 **Curveballs.** The interviewer changes one thing mid-design. The hint in italics is what a strong answer reaches for:
 
 1. The user double-clicks Pay and the network retries. *(One idempotency key from the client, stored with a unique constraint, reused on the PSP call.)*
-2. The PSP call times out. Did the charge happen? *(Status unknown: query the PSP by our idempotency key or wait for the webhook; never blindly retry with a new key.)*
+2. The PSP call times out. Did the charge happen? *(Status unknown: look the charge up by the PSP object id or merchant reference stored before the call (PSPs cannot be queried by idempotency key, and Stripe keeps keys only ~24 h), or replay with the same key, or wait for the webhook; never blindly retry with a new key.)*
 3. The PSP's webhook arrives before our own API call returns. *(State machine accepts transitions in any order and ignores ones that go backwards.)*
 4. The daily settlement file shows a charge we have no record of. *(Reconciliation creates an exception; investigate, refund or record; never silently adjust balances.)*
 5. Add a second PSP for redundancy. *(Routing per attempt, one payment with many attempts, ledger unchanged.)*

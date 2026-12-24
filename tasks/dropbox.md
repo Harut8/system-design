@@ -58,11 +58,11 @@ Real-time co-editing inside documents, full-text search of contents, desktop cli
 
 **Curveballs.** The interviewer changes one thing mid-design. The hint in italics is what a strong answer reaches for:
 
-1. The upload of a 20 GB video dies at 70%. *(Multipart upload with per-part retries; the client resumes from the parts the server already has.)*
+1. The upload of a 20 GB video dies at 70%. *(Upload in 4 MB blocks, each its own retried `PUT`; on resume the client asks which block hashes the server already has and sends only the rest.)*
 2. A user inserts one byte at the start of a 2 GB file. With fixed 4 MB blocks, every block changes. *(Content-defined chunking with a rolling hash, so block boundaries move with the content.)*
 3. Two laptops edit the same file offline and reconnect. *(Version vectors or base-revision checks; keep both and create a "conflicted copy" rather than silently overwrite.)*
-4. A folder shared with 10,000 people is renamed. *(Rename is a metadata change on one row; clients learn through their change cursor, no file contents move.)*
-5. Legal asks for a user's data to be deleted, but their blocks are deduplicated with other users' blocks. *(Reference counting on blocks; per-user encryption keys make deletion a key deletion.)*
+4. A folder shared with 10,000 people is renamed. *(Folders are rows keyed by parent and name, so rename is a change on one row; clients learn through their change cursor, no file contents move.)*
+5. Legal asks for a user's data to be deleted, but their blocks are deduplicated. *(Dedup only within the encryption-key scope (user or org), so deleting that key makes their blocks unreadable; global dedup would need convergent encryption, and deletion would only decrement ref counts.)*
 
 **Must answer (security, privacy, operations):**
 
@@ -70,6 +70,6 @@ Real-time co-editing inside documents, full-text search of contents, desktop cli
 - Why app servers never stream file contents
 - How you would detect and stop malware or illegal content being shared publicly
 
-**Phase it (MVP → Growth → Scale):** MVP: whole-file upload via presigned URL, Postgres metadata, polling for changes. Growth: chunking with content hashes, dedup, multipart resumable uploads, long-poll change notifications. Scale: content-defined chunking, sharded metadata by namespace, tiered storage for cold blocks, per-region block stores.
+**Phase it (MVP → Growth → Scale):** MVP: whole-file upload via presigned URL, Postgres metadata, polling for changes. Growth: chunking with content hashes, dedup, per-block resumable uploads, long-poll change notifications. Scale: content-defined chunking, sharded metadata by namespace, tiered storage for cold blocks, per-region block stores.
 
 Score yourself with the [rubric](README.md#scoring-rubric).

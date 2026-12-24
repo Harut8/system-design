@@ -12,8 +12,8 @@ The pattern is **counting at scale on a stream**, with the twist that the number
 |---|---|---|
 | Clicks | 10B/day ≈ 115K/s average, ~1M/s peak | A durable log (Kafka) absorbs the stream; no database takes 1M inserts/s per row cheaply. |
 | Event size | ~300 bytes | ~3 TB/day raw. Cheap in object storage; keep it all as the source of truth. |
-| Keys | 10M ads × a few dimensions | Per-minute aggregates are small: at most ~10M rows/minute, usually far fewer, since most ads get no clicks in a given minute. |
-| Freshness | 1 minute | Stream processing with 1-minute tumbling windows. |
+| Keys | 10M ads × a few dimensions | Rows per minute = distinct (ad, country, device) combos that got a click, so never more than clicks: ~7M/min on average (115K/s × 60), up to ~60M at peak, usually far fewer since clicks repeat combos. |
+| Freshness | 1 minute | Stream processing with 1-minute tumbling windows that fire early every ~10 s. |
 | Accuracy | Billed numbers must be exact | A second, batch path recounts from raw events and is the billing source. |
 
 The two paths to name up front: a **fast path** (stream, ~1 minute, very close to exact) and a
@@ -27,7 +27,7 @@ shape; the stream can also be re-run over the raw log (kappa) to fix mistakes.
 ```text
 Click path (public):
   GET /c/{click_token}        → 302 to advertiser URL; logs the click
-      click_token = signed {impression_id, ad_id, campaign_id, ts, dest_url_hash}
+      click_token = signed {impression_id, ad_id, campaign_id, advertiser_id, ts, dest_url_hash}
 
 Advertiser query path (authenticated):
   GET /ads/{ad_id}/clicks?from=&to=&granularity=minute|hour|day&group_by=country,device
@@ -72,9 +72,14 @@ that makes each click identifiable, so we can deduplicate without trusting the b
 
 - The redirect service verifies the token signature, writes the event to Kafka with `acks=all`,
   and returns the 302. If Kafka is slow, it still redirects (the user must not wait) and buffers
-  the event to local disk for replay. Losing a click costs money; delaying it does not.
-- The event: `impression_id, ad_id, campaign_id, click_ts (event time), server_ts, country, device,
-  ip_hash, user_agent_hash`. Raw IP and full user agent are only kept as long as fraud checks need.
+  the event on a persistent volume, fsynced (group commit every few ms) before the 302, and
+  replayed on restart, so a dead node does not take clicks with it. Losing a click costs money;
+  delaying it does not. LB/CDN access logs are kept as an independent source for reconciliation.
+- Tokens older than the dedup TTL (from `ts` in the token) still redirect but are not counted, so
+  a replayed old token cannot count again after its dedup state expired.
+- The event: `impression_id, ad_id, campaign_id, advertiser_id (denormalized from the token),
+  click_ts (event time), server_ts, country, device, ip_hash, user_agent_hash`. Raw IP and full
+  user agent are only kept as long as fraud checks need.
 
 ### 4.2 Windows, watermarks and late events
 
@@ -82,7 +87,8 @@ that makes each click identifiable, so we can deduplicate without trusting the b
   spike moves clicks into the wrong minute.
 - **Watermark** = "we believe all events up to time T have arrived". With most events arriving
   within seconds, a watermark of max event time minus 30 s closes a minute window about 30 s after
-  it ends, meeting the 1-minute freshness goal.
+  it ends. That alone is up to ~90 s after a click, so the window also **fires early every ~10 s**
+  with its running count; with a cache TTL of ≤10 s, a click shows within ~30 s.
 - **Allowed lateness** of, say, 30 minutes: a late event re-opens its window in state and emits an
   updated count for that `(ad, minute)`. Events later than that go to a side output and are
   picked up by the batch path.
@@ -97,32 +103,45 @@ Three pieces together:
 2. **Checkpointed state** in the stream processor, aligned with Kafka offsets, so after a crash it
    resumes from a consistent point.
 3. **Idempotent sink**: the output row key is `(ad_id, window_start, dims)` and the write is an
-   upsert of the full count, not an increment. A replay rewrites the same value. Transactional
-   sinks (two-phase commit to Kafka) are the alternative when the sink cannot upsert.
+   upsert of the full count, not an increment. A replay rewrites the same value. "Upsert" differs
+   by store: ClickHouse `ReplacingMergeTree` with a version column collapses rows only at merge
+   time, so queries need `FINAL` or `argMax(clicks, version)`; Pinot upserts only on real-time
+   tables with a primary key; Druid has no row upsert, so ingest deltas through its exactly-once
+   Kafka ingestion and fix periods by overwriting whole time intervals. Transactional sinks
+   (two-phase commit to Kafka) are the alternative when the sink cannot upsert.
 
 ### 4.4 Hot ads
 
 Kafka partitions by `ad_id`, so one viral ad lands on one partition and one task. Fix it with
 **key salting**: for ads above a click-rate threshold, use key `ad_id#(hash(impression_id) % N)`.
 Each sub-key is counted in parallel; a second, small aggregation step sums the N partial counts per
-`(ad, minute)`. Salting by `impression_id` keeps dedup correct, because one impression always maps to
-the same sub-key.
+`(ad, minute)`. Late updates and early firings re-emit a sub-key's full partial, so the combine
+step keeps the **latest** partial per `(ad, minute, salt)` in state and re-sums; it never adds
+(or store salted rows and sum at query time). An unsalted ad counts as salt 0, so an ad that
+switches into salting mid-window just adds partials. Dedup runs in its own stage keyed by
+`impression_id`, before salting, so the switch cannot split one impression's dedup state.
 
 ### 4.5 Storage and queries
 
-- An OLAP column store holds `(ad_id, minute, country, device) → clicks`, sorted by
+- An OLAP column store holds `(advertiser_id, ad_id, minute, country, device) → clicks`, sorted by
   `(advertiser_id, ad_id, time)` so one advertiser's queries scan contiguous data.
 - Roll minute data up to hourly and daily tables; keep minutes for 7 days, hours and days for 2
-  years. Queries pick the coarsest table that covers the range.
-- Cache popular dashboard queries for a minute; the data only changes once a minute anyway.
+  years. Queries pick the coarsest table that covers the range. Do not build rollups with
+  insert-triggered views (e.g. a materialized view into `SummingMergeTree`): each re-emitted full
+  minute count would be added again. Rebuild hour/day rows from the final minute rows once
+  allowed lateness has passed (the open hour reads minute rows), or feed additive rollups deltas
+  only, never full counts.
+- Cache popular dashboard queries for at most ~10 s, matching the early-firing interval.
 
 ### 4.6 Reconciliation and what gets billed
 
-- Every hour (and again daily), a batch job reads raw Parquet for the period, applies the same
-  dedup and the final fraud decisions (which may arrive hours later), and writes **reconciled**
-  counts.
+- Raw Parquet is partitioned by arrival hour. Hour H is reconciled only after H + 1 h + 30 min
+  (the allowed lateness), reading arrival partitions H and H+1 and keeping `click_ts` in H; dedup
+  also checks impression ids seen in earlier hours within the dedup TTL. The batch applies the
+  same dedup and the latest fraud decisions and writes **reconciled** counts; a daily run redoes
+  the day with late fraud decisions and the very late side output.
 - Reconciled counts overwrite the fast-path rows for that period and are the only numbers billing
-  uses. Dashboards show a "final" badge once a period is reconciled.
+  uses. Dashboards show a "final" badge only after the daily run.
 - Alert when fast and reconciled numbers differ by more than a small threshold: it is the best
   early signal of a bug in the stream job.
 - Fixing a bad deploy: raw events are immutable, so re-run the batch job (or replay the stream job
@@ -134,7 +153,7 @@ the same sub-key.
 
 | Failure | What happens |
 |---|---|
-| Kafka unavailable | Redirect service buffers to local disk and keeps redirecting; replays when Kafka returns |
+| Kafka unavailable | Redirect service buffers to a persistent volume (fsynced) and keeps redirecting; replays when Kafka returns or the node restarts; LB logs catch anything still lost |
 | Stream job crash | Restores from the last checkpoint, replays from Kafka offsets; idempotent upserts absorb duplicates |
 | Stream job falls behind | Freshness alert; dashboards show "data delayed until hh:mm"; autoscale task slots; correctness unaffected |
 | OLAP node loss | Replicated segments; queries served from replicas |
