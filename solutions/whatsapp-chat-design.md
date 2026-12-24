@@ -13,7 +13,7 @@ connection, and delivery guarantees across flaky mobile networks.
 | Concurrent connections | 200M | Connection gateways are their own tier. At a conservative 500K connections per tuned server, that is ~400 gateway servers per peak, plus headroom. |
 | Messages | 20B/day ≈ 230K/s average, ~700K/s peak | The message store must take ~1M writes/s including receipts. A wide-column store partitioned by conversation fits. |
 | Fan-out | Average group ~10 members, max 1,000 | Delivery work is several times the send rate. |
-| Message size | ~1 KB ciphertext + metadata per copy | A 1:1 message is stored once per recipient device plus the sender's other devices (up to ~8 copies), so several KB; a group message is one sender-key copy. Tens of TB/day if kept forever; keep undelivered messages only, for at most 30 days (see §5.4). |
+| Message size | ~1 KB ciphertext + metadata per copy | A 1:1 message is stored once per recipient device plus the sender's other devices (up to 7 copies with 4 devices each), so several KB; a group message is one sender-key copy. Tens of TB/day if kept forever; keep undelivered messages only, for at most 30 days (see §5.4). |
 
 Two properties to state up front: **at-least-once delivery with client-side dedup**, and **one
 order per conversation**.
@@ -40,15 +40,17 @@ and data cost low.
 
 ```text
 client → server
-  SEND   {client_msg_id, conversation_id, ciphertext_per_device[], media_ref?}
+  SEND   {client_msg_id, conversation_id, devices_version, ciphertext_per_device[], media_ref?}
   ACK    {conversation_id, up_to_seq}               "I have stored everything up to seq, with no gaps"
   READ   {conversation_id, up_to_seq}
   SYNC   {cursors: {conversation_id: last_seq}}     on reconnect
   PING
 server → client
   SENT   {client_msg_id, conversation_id, seq}      the server has durably stored it
-  MSG    {conversation_id, seq, sender, ciphertext, sent_at}
+  MSG    {conversation_id, seq, sender, client_msg_id, ciphertext, sent_at}
   RECEIPT{conversation_id, user, delivered_up_to, read_up_to}
+  ERROR  {client_msg_id, code}                      stale device list or membership; store busy, retry
+  GOAWAY {retry_after}                              reconnect elsewhere (draining, admission limits)
   PONG
 ```
 
@@ -61,7 +63,7 @@ key management endpoints.
 
 ```text
 conversations        (conversation_id PK, type, created_at)
-members              (conversation_id, user_id, role, joined_seq)        PK (conversation_id, user_id)
+members              (conversation_id, user_id, role, joined_seq, left_seq?)  PK (conversation_id, user_id)
 messages             PARTITION (conversation_id, bucket) CLUSTER seq DESC
                      {seq, sender_id, client_msg_id, sent_at, payload_by_device(map<device_id, blob>), media_ref}
 send_dedup           (conversation_id, client_msg_id) → seq, TTL ~7 days                 read and written by the sequencer
@@ -114,9 +116,10 @@ can die without losing data.
   behind NAT). The server closes connections that miss two heartbeats and deletes the session entry.
 - **Registry writes:** refreshing Redis on every heartbeat would be 200M / 30 s ≈ 6.7M writes/s.
   Instead the gateway answers pings locally and refreshes its entries in batches every few
-  minutes (TTL ~10 min). A delete is compare-and-delete: it removes the entry only if it still
-  names this gateway and connection, so a late delete from an old gateway cannot erase the entry
-  a new gateway wrote after a reconnect.
+  minutes (TTL ~10 min). Deletes and refreshes are conditional: they touch the entry only if it
+  still names this gateway and connection, so a late delete or refresh from an old gateway (a
+  half-dead connection not yet timed out) cannot erase or take back the entry a new gateway wrote
+  after a reconnect.
 - **Load balancing:** an L4 load balancer spreads new connections by least-connections. Because
   connections last hours, balancing happens only at connect time, so deploys and new servers need
   deliberate **draining**: a gateway being replaced sends a "reconnect elsewhere" frame to small
@@ -140,7 +143,8 @@ gateway → if no session, mark for push notification.
 - **Ordering:** each conversation has one sequencer at a time. The message service owns
   conversations by hashing `conversation_id` to a partition (for example a Kafka partition or a
   shard of the service with a lease). Within that partition, it assigns `seq = last_seq + 1` and
-  writes the message. Every device sorts by `seq`, so all devices show the same order.
+  writes messages in seq order (batched), retrying a failed write instead of skipping its seq, so
+  an epoch has no holes. Every device sorts by `seq`, so all devices show the same order.
 - **Fencing:** a lease alone can leave two sequencers live during a handover. The lease carries
   an `epoch` (fencing token), bumped on every sequencer or region failover. The epoch sits in the
   high bits of seq, and the new owner starts at `(epoch << 40) + 1`, past any number an older owner
@@ -149,15 +153,20 @@ gateway → if no session, mark for push notification.
   message only as a conditional insert: `(conversation_id, seq)` must be absent and the epoch not
   older than the conversation's current one. A paused old sequencer's writes are rejected.
 - **Send path is idempotent:** the phone sends `client_msg_id`. The sequencer checks `send_dedup`;
-  on a retry after a timeout it returns the same `seq` instead of assigning a new one. The sender's
-  single grey tick means "durably stored".
+  on a retry after a timeout it returns the same `seq` instead of assigning a new one. It writes
+  the dedup entry only after the message insert succeeds, so a fenced or failed insert never
+  leaves an entry pointing at a seq that does not exist; a crash between the two can at worst
+  store the message twice, which receivers drop (below). The sender's single grey tick means
+  "durably stored".
 - **At-least-once delivery:** the gateway pushes `MSG`; the device `ACK`s only the highest seq
   below which it has everything. Live pushes and `SYNC` pages can arrive out of order, so on a gap
   the device asks for the missing range instead of acknowledging past it. The server advances
   `device_cursors.delivered_seq`; anything above the cursor is re-sent on reconnect. The device
-  drops duplicates by `seq`, and by `client_msg_id` for a message resent after failover. The jump
-  to a new epoch (the high bits change) looks like a gap; the old epoch is fenced, so the range
-  request returns all it will ever hold, and an empty answer closes the gap.
+  drops duplicates by `seq`, and by `(sender, client_msg_id)` for a message stored twice, keeping
+  the lower seq so every device places it the same way. The jump to a new epoch (the high bits
+  change) looks like a gap. Range reads go to a quorum, the old epoch is fenced and an epoch has
+  no holes, so a range answer is final: a seq it omits holds nothing for this device, and an empty
+  answer closes the gap.
 - **Offline sync:** on reconnect the device sends its cursors; the server streams the gap in pages
   (newest conversations first). Three weeks offline means a paginated catch-up, never a single burst.
 - **Receipts** are just more small messages, aggregated: "delivered up to seq N" instead of one
@@ -172,6 +181,14 @@ gateway → if no session, mark for push notification.
   any size (as WhatsApp does), a **sender key** shared with members through pairwise channels lets
   the sender encrypt once, and the server distributes one ciphertext. Rotating the sender key
   when someone leaves is what keeps a removed member from reading new messages.
+- **Membership and device changes during a send:** joins and leaves go through the conversation's
+  sequencer and get a seq (`joined_seq`, `left_seq`), so each message goes to exactly the members
+  as of its seq. `SEND` carries the version of the device lists and membership the phone encrypted
+  for; if it is stale, the sequencer answers `ERROR` without assigning a seq, and the phone fetches
+  the new list, sends its sender key pairwise to new devices (or rotates it after a removal) and
+  resends with the same `client_msg_id`. Otherwise a new device could not decrypt the message, and
+  a removed member, who still holds the old sender key, could read it. A device that still gets a
+  message it cannot decrypt asks the sender's device to re-encrypt it for that device.
 - **What the server sees:** who talks to whom and when, message sizes, and group membership. It
   cannot read content. Say this out loud; it shapes retention and abuse handling.
 - **Retention:** the server keeps messages until every device has acked them (plus a short buffer),
@@ -190,7 +207,9 @@ large payloads.
 ### 5.6 Presence and last seen
 
 - **Online status** is derived from sessions and kept only in memory (the presence service, fed
-  by gateway connect and disconnect events). It is never written per heartbeat.
+  by gateway connect and disconnect events). It is never written per heartbeat. A gateway that
+  crashes sends no disconnects, so the presence service also marks all of a gateway's users
+  offline when that gateway stops heartbeating to it.
 - **Last seen** is written once, on disconnect (after a short grace period so a flaky reconnect
   does not count).
 - **Subscriptions:** a device subscribes to presence only for the chats open on its screen, and
@@ -210,19 +229,21 @@ large payloads.
 | Session registry partition lost | Entries rebuild as gateways re-register their connections; meanwhile deliveries fall back to push notifications and sync on next open. |
 | Message store slow | Sends queue in the message service with a bounded buffer; past it, gateways reply "retry" and the phone keeps the message pending (single clock icon). |
 | Push provider outage | Messages still wait in the store; users get them when they open the app. |
-| Region outage | Users have a home region for their conversations. Each message is replicated to a second region before `SENT` (adds tens of ms), so promoting that region loses no acknowledged message. Messages without `SENT` stay pending on the phone and are resent; dedup by `client_msg_id` makes that safe. Promotion bumps the epoch, which sits in the high bits of seq, so every seq the new region assigns is above any a device already holds and none collides. |
+| Region outage | Users have a home region for their conversations. Each message is replicated to a second region before `SENT` and before delivery (adds tens of ms), so no device holds a message the promoted region lacks, and promoting that region loses no acknowledged message. Messages without `SENT` stay pending on the phone and are resent; dedup by `client_msg_id` makes that safe. Promotion bumps the epoch, which sits in the high bits of seq, so every seq the new region assigns is above any a device already holds and none collides. |
 
 ---
 
 ## 7. Security and abuse
 
-- End-to-end encryption by default; keys never leave devices. Key change warnings protect against
-  a server-side man in the middle.
+- End-to-end encryption by default; private keys never leave devices. The server hands out public
+  keys, so it could substitute its own; safety-number verification, key change notifications and
+  a public key transparency log let users detect that, they do not prevent it.
 - Abuse without reading content: rate limits on new conversations, forwarding limits on viral
   messages (a "forwarded many times" counter travels with the message), user reports that include
   the reported messages decrypted on the reporter's device, and metadata-based spam scoring.
-- Gateways authenticate devices with a handshake signed by the device's own key (WhatsApp uses
-  the Noise protocol), not a bearer token. A stolen bearer token would let an attacker connect,
+- Gateways authenticate devices with a handshake that proves the device holds its own static
+  private key (WhatsApp uses the Noise protocol, where this is a Diffie-Hellman exchange, not a
+  signature), not a bearer token. A stolen bearer token would let an attacker connect,
   read metadata and ACK (delete) messages, even without the E2EE keys.
 - Metadata minimization: short retention for delivery logs. Contact discovery cannot rely on
   hashed phone numbers, because hashing every possible number is cheap; use private set
@@ -259,6 +280,6 @@ before WebSocket stops being enough.
 |---|---|---|---|
 | Transport | WebSocket | Stateless servers | Updates are one-way only (use SSE) |
 | Routing | Session registry lookup | One extra hop | Very low scale, where pub/sub is simpler |
-| Delivery | At-least-once + dedup by seq | Exactly-once on the wire | Never; exactly-once is achieved at the client |
+| Delivery | At-least-once + dedup by seq and `client_msg_id` | Exactly-once on the wire | Never; exactly-once is achieved at the client |
 | Order | One sequencer per conversation | Throughput of one hot conversation | A broadcast channel with millions of members |
 | Storage | Keep until all devices ack, at most 30 days | Server-side history | Product wants cloud history (then encrypted backups) |

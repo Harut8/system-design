@@ -58,7 +58,7 @@ food delivery.
 **Curveballs.** The interviewer changes one thing mid-design. The hint in italics is what a strong answer reaches for:
 
 1. A stadium empties: 50,000 requests in one square kilometre within 10 minutes. *(Hot cells: split cells finer, batch matching every few seconds, surge pricing to shape demand.)*
-2. Two ride requests pick the same best driver at the same moment. *(Conditional update on driver status, or one matcher per cell that serializes offers.)*
+2. Two ride requests pick the same best driver at the same moment. *(Conditional update on driver status; one matcher per cell cuts conflicts, but drivers near cell borders still need it.)*
 3. The location service loses a node holding a city's index. *(Rebuild from the next round of pings within 4-8 s; it is soft state.)*
 4. The driver's phone goes into a tunnel mid-trip. *(Trip state is durable server-side; location gaps are filled from the route; fare uses the GPS trace plus map matching.)*
 5. Matching should optimize the whole city, not each request alone. *(Batch matching over a short window as an assignment problem.)*

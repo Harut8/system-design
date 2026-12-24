@@ -27,12 +27,15 @@ Driver app
   POST /drivers/me/location        {lat, lng, heading, speed, ts}     every 4 s (or a WebSocket frame)
   PUT  /drivers/me/status          {available | offline}
   POST /offers/{offer_id}/accept | /decline
+  POST /rides/{ride_id}/arrived | /start | /end | /cancel
 Rider app
   POST /quotes                     {pickup, dropoff}         → {quote_id, price, eta, expires_at}
   POST /rides                      {quote_id} Idempotency-Key → {ride_id, status: matching}
   GET  /rides/{ride_id}            status + driver details
   WS   /rides/{ride_id}/stream     driver location and status updates
   POST /rides/{ride_id}/cancel
+Both
+  POST /rides/{ride_id}/rating     {stars, comment}
 ```
 
 Driver pings use a persistent connection where possible (fewer TLS handshakes on mobile), and
@@ -44,13 +47,16 @@ the same connection carries offers to the driver.
 
 ```text
 Location index (in memory, per city shard):  cell_id → set of (driver_id, lat, lng, status, ts)
-Driver state (in memory + durable copy):     driver_id → status: available | offered | on_trip | offline,
+Driver state (in memory + durable copy, sharded by driver_id, not city):
+                                             driver_id → status: available | offered | on_trip | offline,
                                              trip_id?, offer_id?, offer_expires_at?, version
 trips (durable, e.g. Postgres or a distributed SQL store, partitioned by city):
     trip_id, rider_id, driver_id, status, pickup, dropoff, quote, timestamps, version
-active_driver_trip (driver_id PK, trip_id)   row inserted with the assignment, deleted when the trip ends
-active_rider_trip  (rider_id PK, trip_id)    row inserted with the request, deleted when the trip ends
-    (same database and same transaction as the trip update; not partitioned by city)
+active_driver_trip (driver_id PK, trip_id)   row inserted with the assignment
+active_rider_trip  (rider_id PK, trip_id)    row inserted with the request
+    (same database and same transaction as the trip update; not partitioned by city;
+     both rows are deleted by the transition to completed, cancelled or expired,
+     so payment_failed holds neither the driver nor the rider)
 location_history (Kafka → object storage / column store):   every ping, for fares, safety and ML
 ```
 
@@ -111,7 +117,9 @@ Why not a database: 1.25M updates/s of data that is stale in 4 s does not belong
 write path. Each update is written to the in-memory index and appended to Kafka for history.
 
 Sharding: by city (or by large region cell). A city fits on one or a few nodes (a big city has
-~100K active drivers, a few MB of state). Hot cities get replicas for reads.
+~100K active drivers, tens of MB of state). Hot cities get replicas for reads. A k-ring that
+crosses a shard boundary also queries the neighboring shard, so pickups near a city edge see
+drivers on both sides.
 
 ### 5.2 Matching without double dispatch
 
@@ -120,20 +128,29 @@ Sharding: by city (or by large region cell). A city fits on one or a few nodes (
 2. **Reserve the top driver atomically**: compare-and-set on driver state from `available` to
    `offered` with the trip id, a new `offer_id` and `offer_expires_at` (now + 15 s). If another
    matcher reserved them first, the CAS fails and we try the next candidate. This is the contention
-   point; it is the same conditional-update idea as a seat hold. A sweeper reverts expired offers to `available`.
+   point; it is the same conditional-update idea as a seat hold. A sweeper reverts expired offers to
+   `available`, unless the driver has an `active_driver_trip` row (an accept committed just in time).
 3. Send the offer. An accept is valid only if the driver is still `offered` with this `offer_id`, the
    offer has not expired, and the trip is still `matching`. The **trip row is the commit point**:
    a conditional update `matching → driver_assigned` (with driver_id) on the trip's version. The
-   driver state then moves to `on_trip`. A late or stale accept is rejected. Decline or timeout →
-   CAS the driver back to `available` (only if still on this offer), try the next candidate.
+   driver state is then set to `on_trip` unconditionally (the trip row has already committed). A late
+   or stale accept is rejected. Decline, timeout or a rejected accept → CAS the driver back to
+   `available` (only if still on this offer), try the next candidate.
 4. The rider request is idempotent (Idempotency-Key), so a retry does not create a second ride.
 5. **Backstop in the trips DB**: driver state is in memory with async replication, so a failover can
    lose a CAS (or an accept can race the sweeper) and offer one driver twice. The primary keys of
    `active_driver_trip` and `active_rider_trip` (§3) make the second assignment fail: one active
-   trip per driver, and one per rider (which also stops two requests from two rider devices).
+   trip per driver, and one per rider (which also stops two requests from two rider devices). The
+   losing trip stays `matching` and moves to its next candidate.
+6. **Freeing the driver**: when the trip reaches `completed` or `cancelled`, the driver state goes
+   back to `available`. A crash between that commit and the in-memory write would leave the driver
+   `on_trip` forever, so the sweeper also reconciles driver state with `active_driver_trip`:
+   `on_trip` with no row → `available`; a row but not `on_trip` → `on_trip`. Driver status changes
+   are CAS too: `offline` from `available` or `offered` (dropping the offer); during a trip it waits
+   for the trip to end; `available` never overwrites `offered` or `on_trip`.
 
-Alternative: **one matcher per cell** (single writer) avoids CAS conflicts entirely, at the cost
-of a hot spot in busy cells. **Batch matching** (collect requests for 2-5 s, solve a bipartite
+Alternative: **one matcher per cell** (single writer) avoids most CAS conflicts, at the cost of a
+hot spot in busy cells; neighboring cells' k-rings overlap, so drivers near a border still need the CAS. **Batch matching** (collect requests for 2-5 s, solve a bipartite
 assignment minimizing total ETA) gives better city-wide results during spikes; it is the staff-level
 extension.
 
@@ -167,8 +184,8 @@ the driver's position, and only for the duration of the trip.
 | Location node for a city dies | Replica takes over, or the index rebuilds from the next 4-8 s of pings; matching briefly sees fewer drivers |
 | ETA service slow | Fall back to straight-line distance × city speed factor; quality drops, matching continues |
 | Driver app loses connectivity | Trip state is server-side; the app resyncs on reconnect; fare uses the recorded trace filled in with the planned route |
-| Matching service crashes mid-offer | The sweeper reverts drivers whose `offer_expires_at` has passed to `available`; trips stuck in `matching` are retried by a sweeper |
-| Driver-state node fails over | Async replica may miss a recent CAS, so a driver can be offered twice; the `active_driver_trip` primary key in the trips DB rejects the second assignment |
+| Matching service crashes mid-offer | The sweeper reverts drivers whose `offer_expires_at` has passed to `available`; trips stuck in `matching` are retried by a sweeper, and move to `expired` (freeing the rider) after a few minutes without a driver |
+| Driver-state node fails over | Async replica may miss a recent CAS, so a driver can be offered twice; the `active_driver_trip` primary key in the trips DB rejects the second assignment, and reconciliation (§5.2 step 6) restores `on_trip` from that table |
 | Hot cell (stadium) | Finer H3 resolution for that cell, batch matching, surge pricing, and a queue with honest wait times |
 | Zone failure | Stateless services across zones; trips DB with synchronous replica in another zone |
 

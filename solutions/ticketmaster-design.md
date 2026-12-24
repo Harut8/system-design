@@ -40,8 +40,8 @@ GET  /events/{event_id}/seatmap                    cached snapshot + version
 GET  /events/{event_id}/seatmap/stream             SSE: diffs since version
 POST /events/{event_id}/holds                      body: {seat_ids: [...]}
      Idempotency-Key: <uuid>                       → 201 {hold_id, expires_at} | 409 {taken: [...]}
-DELETE /holds/{hold_id}                            release early
-POST /holds/{hold_id}/checkout                     → {payment_client_secret}  (provider-hosted payment)
+DELETE /holds/{hold_id}                            release early (ACTIVE only; a PAYING hold ends via §5.3)
+POST /holds/{hold_id}/checkout                     → {order_id, payment_client_secret}  (provider-hosted payment)
 POST /webhooks/payments                            provider → us, signed
 GET  /orders/{order_id}                            tickets once confirmed
 ```
@@ -68,6 +68,7 @@ CREATE TABLE seats (
   hold_expires_at TIMESTAMPTZ,
   PRIMARY KEY (event_id, seat_id)
 ) PARTITION BY HASH (event_id);
+CREATE INDEX seats_by_hold ON seats (event_id, hold_id);  -- checkout, webhook, sweeper
 
 CREATE TABLE holds (
   hold_id     UUID PRIMARY KEY,
@@ -162,7 +163,9 @@ Why this works: each row update takes a row lock, and the `WHERE` re-checks the 
 lock is acquired under Read Committed. Two concurrent holds on the same seat serialize; the second
 sees `status = 'HELD'` and updates zero rows. Sorting `$seat_ids` alone does not fix lock order (a
 scan locks rows in physical order), so the `SELECT ... ORDER BY seat_id FOR UPDATE` takes the locks
-in a fixed order first, which avoids deadlocks between two multi-seat holds. The idempotent
+in a fixed order first, which avoids deadlocks between two multi-seat holds. Checkout, the webhook
+and the sweeper change one hold's seats; they take the same `ORDER BY seat_id FOR UPDATE` lock
+first, or they could deadlock with a hold request for those seats. The idempotent
 `INSERT` first means a client retry after a lost response gets its own hold back instead of a 409
 for seats it already holds.
 
@@ -195,10 +198,11 @@ booking path even though only a few thousand holds per second are useful.
    set from what the booking path can sustain (for example 2K/s), and lowered automatically when
    hold latency or error rate rises. This is admission control, not rate limiting per user.
 3. **Signed admission token.** Admitted users get a short-lived token (signed, bound to user id
-   and event id). The Booking API checks the signature locally, so verifying it costs no database
-   call.
-4. **Tell people the truth.** Show position and an estimate. When remaining inventory hits zero,
-   stop admitting and tell the rest of the queue it is sold out instead of letting them in to fail.
+   and event id, valid for a hold plus its payment window so nobody is sent back mid-purchase).
+   The Booking API checks the signature locally, so verifying it costs no database call.
+4. **Tell people the truth.** Show position and an estimate. When no seat is available, pause
+   admission (holds may still lapse and return seats); once every seat is `SOLD`, tell the rest of
+   the queue it is sold out instead of letting them in to fail.
 
 This turns a thundering herd into a steady stream the system was sized for.
 
@@ -209,27 +213,30 @@ Payments are slow and can fail in odd ways (timeout after charging). The flow is
 1. `checkout`: in one transaction, move the hold to `PAYING` only if it is still live, and create
    the `PENDING` order:
    ```sql
-   SELECT status FROM holds WHERE hold_id = $h AND user_id = $u FOR UPDATE;
+   SELECT status, event_id FROM holds WHERE hold_id = $h AND user_id = $u FOR UPDATE;  -- $e
    -- PAYING: a retry. COMMIT and return the same PaymentIntent. Not ACTIVE: ROLLBACK, 409.
    UPDATE seats SET status = 'PAYING'
-    WHERE hold_id = $h AND status = 'HELD' AND hold_expires_at > now();
+    WHERE event_id = $e AND hold_id = $h AND status = 'HELD' AND hold_expires_at > now();
    -- rows < holds.seat_count: ROLLBACK, 409 (hold expired or reclaimed)
    UPDATE holds SET status = 'PAYING' WHERE hold_id = $h;   -- lapsed-hold cleanup skips it now
    INSERT INTO orders (order_id, hold_id, user_id, amount_cents, status)
    VALUES (..., 'PENDING');
    ```
-   Then create the provider's PaymentIntent with **idempotency key = hold_id**, so a retried
-   checkout gets the same PaymentIntent back and never creates a second charge. The sweeper skips
-   `PAYING` holds until a hard timeout, say 15 minutes. At the hard timeout it **cancels the
-   PaymentIntent first** and releases the seats only if the cancel succeeds; if the provider says
-   the payment already succeeded, it confirms the order with the webhook's transaction below.
+   Then create the provider's PaymentIntent with **idempotency key = hold_id** (hold and event
+   ids in its metadata, for the webhook) and save its id in `orders.payment_ref`, so a retried
+   checkout gets the same PaymentIntent back and never creates a second charge. The sweeper
+   skips `PAYING` holds until a hard timeout, say 15 minutes. At the hard timeout it **cancels the
+   PaymentIntent first** (if `payment_ref` was never saved, a create with the same key returns
+   it) and releases the seats only if the cancel succeeds or it was already cancelled; if the
+   payment is still processing, it waits for the next sweep; if the provider says the payment
+   already succeeded, it confirms the order with the webhook's transaction below.
 2. Provider calls our webhook (verify the signature). In one transaction:
    ```sql
    INSERT INTO webhook_events VALUES ($provider_event_id) ON CONFLICT DO NOTHING;
    -- 0 rows: duplicate event. Return 200.
    SELECT status FROM orders WHERE hold_id = $h FOR UPDATE;  -- serializes with the sweeper
    -- PAID (the sweeper or reconciliation got there first): no-op, COMMIT, return 200.
-   UPDATE seats SET status = 'SOLD' WHERE hold_id = $h AND status = 'PAYING';
+   UPDATE seats SET status = 'SOLD' WHERE event_id = $e AND hold_id = $h AND status = 'PAYING';
    -- rows = holds.seat_count:
    UPDATE holds SET status = 'CONFIRMED' WHERE hold_id = $h;
    UPDATE orders SET status = 'PAID' WHERE hold_id = $h;
@@ -284,8 +291,9 @@ between fairness to the queue and pain for slow payers.
   for the biggest events, device and behavior scoring, CAPTCHA only for suspicious sessions.
 - **Limits:** max 8 seats per hold; one active hold per account per event, enforced by the partial
   unique index `one_active_hold` (a conflict returns 409; the hold transaction first marks the
-  user's own lapsed `ACTIVE` holds `EXPIRED`, so they do not block); per-card and per-address
-  limits enforced at checkout.
+  user's own lapsed `ACTIVE` holds `EXPIRED`, so they do not block); per-address limits at
+  checkout, and per-card limits through the provider's risk rules on its card fingerprint, since
+  we never see the card.
 - **Admission tokens:** short-lived, bound to user and event, so they cannot be shared or resold.
 - **Payments:** card data never touches our servers; the provider's hosted fields keep us out of
   most PCI scope. We store only the provider reference.
