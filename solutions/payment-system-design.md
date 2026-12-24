@@ -44,7 +44,8 @@ idempotency_keys  (key PK, request_hash, response, created_at)      -- reject sa
 payment_attempts  (attempt_id PK, payment_id, psp, psp_reference, psp_idempotency_key, status, raw_response)
                   -- psp_reference (e.g. PaymentIntent id) is saved before confirming; attempt_id also
                   -- goes in the PSP's merchant reference / metadata
-payouts           (payout_id PK, seller_id, period, amount, currency, status, UNIQUE (seller_id, period))
+payouts           (payout_id PK, seller_id, period, amount, currency, status, psp_reference,
+                   UNIQUE (seller_id, period))   -- psp_reference: the PSP's payout id
 psp_events        (psp, event_id) PK, payload, processed_at          -- webhook dedup
 outbox            (id PK, topic, payload, created_at, published_at)
 
@@ -73,7 +74,8 @@ Amounts are integers in minor units (cents), never floats.
               │  Adyen...)  │──────▶ PSP ────────────┘   Kafka ──▶ orders, notifications, payouts, analytics
               └─────────────┘
  Daily: PSP settlement files ──▶ Reconciler ──▶ matches attempts & ledger ──▶ exceptions queue (humans)
- Scheduled: Payout service reads seller_payable balances ──▶ PSP payouts ──▶ ledger entries
+ Scheduled: Payout service reads seller_payable ──▶ payouts row + ledger (in transit) ──▶ PSP payout
+            ──▶ clear in transit
 ```
 
 ---
@@ -88,7 +90,9 @@ Amounts are integers in minor units (cents), never floats.
    Same key, different body → 422.
 3. `payments.order_id` is unique, so even two different keys cannot create two payments for one
    order. A retry with a new card under a new key returns the existing payment and adds a new
-   attempt to it (only once the previous attempt has failed).
+   attempt to it, only once the previous attempt has failed. It first moves the payment back with
+   `UPDATE payments SET status = 'pending', version = version + 1 WHERE payment_id = $p AND
+   status = 'failed' AND version = $v`; 0 rows means another retry won, so return that one.
 4. The PSP call carries **our** idempotency key per attempt, so a retried call to the PSP cannot
    create a second charge on their side.
 5. Webhooks are deduplicated by `(psp, event_id)`.
@@ -101,6 +105,7 @@ created → pending ─▶ authorized ─▶ captured ─▶ (partially_)refunde
              │  │          └──▶ voided | expired | capture_failed
              │  └──▶ requires_action (3-D Secure) ─▶ authorized | failed
              └──▶ unknown ─(query PSP / webhook)─▶ authorized | failed
+pending ─▶ failed ─(new attempt, new card)─▶ pending
 ```
 
 - **Void** when the order is cancelled before shipping; no ledger entries, since nothing was
@@ -108,8 +113,8 @@ created → pending ─▶ authorized ─▶ captured ─▶ (partially_)refunde
   capture-on-ship must capture (or re-authorize) before then; a **capture failure** moves the
   payment to `capture_failed` and the order to review.
 - **Disputes (chargebacks):** when the PSP pulls the funds, post psp_receivable → disputes for the
-  amount plus the fee; `won` reverses it, `lost` writes it off against the seller or the
-  marketplace.
+  amount plus the fee; `won` reverses the amount (the dispute fee usually stays an expense), `lost`
+  writes it off against the seller or the marketplace.
 - Before calling the PSP, commit the attempt as `pending`. Then call. A crash between the call and
   the result leaves `pending`, never "nothing".
 - **Timeout = unknown, not failed.** PSPs cannot be queried by idempotency key. So we save the
@@ -119,7 +124,7 @@ created → pending ─▶ authorized ─▶ captured ─▶ (partially_)refunde
   must be resolved well within that. Webhooks usually settle it first. Retrying with a new key
   could double charge.
 - Transitions are conditional updates (`WHERE status = 'pending' AND version = $v`) and only move
-  forward, so a late webhook that says "authorized" after we already recorded "captured" is ignored.
+  forward (the one way back is `failed → pending` for a new attempt, §5.1), so a late webhook that says "authorized" after we already recorded "captured" is ignored.
 - The status change, the ledger entries and the outbox event commit in **one database
   transaction**; the outbox relay then publishes `payment_captured` for orders and payouts.
 
@@ -158,9 +163,10 @@ the history explains itself to auditors.
 A scheduled job computes each seller's `seller_payable` balance minus holds (dispute reserve).
 Then, in **one transaction**, it inserts a `payouts` row (unique on `(seller_id, period)`) with the
 amount fixed, and posts seller_payable → payouts_in_transit. Only after that commits does it call
-the PSP's payout API with idempotency key = `payout_id`. A rerun finds the row and never
-recomputes the amount, so it resends the same parameters or, for an old row, checks the PSP by
-`payout_id` first. When the PSP confirms, payouts_in_transit is cleared. This is the guard against
+the PSP's payout API with idempotency key = `payout_id` and `payout_id` in the payout's metadata,
+and saves the PSP's payout id in `psp_reference`. A rerun finds the row and never recomputes the
+amount, so it resends the same parameters or, for an old row (keys expire), first looks the payout
+up by `psp_reference`, or by listing recent payouts and matching `payout_id` in their metadata. When the PSP confirms, payouts_in_transit is cleared. This is the guard against
 the classic "paid everyone twice" incident.
 
 ---

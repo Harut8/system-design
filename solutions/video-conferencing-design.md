@@ -114,7 +114,7 @@ who are promoted to speak are moved into the SFU path.
 | SFU crash | Signaling detects it through SFU health checks, or the client sees ICE disconnected or no media for 2-3 s (ICE consent expiry alone takes ~30 s). The new SFU has a new DTLS certificate, so an ICE restart is not enough: the client sets up a fresh connection (new offer/answer and DTLS handshake). Subscriptions are rebuilt from meeting state in signaling, and keyframe requests are rate-limited. A few seconds of freeze. |
 | Packet loss | NACK retransmission for video, FEC for audio, lower layers chosen |
 | Region overload | Signaling routes new meetings to the next region; latency rises but meetings start |
-| Signaling outage | Ongoing media continues (it does not pass through signaling); joins fail until it recovers |
+| Signaling outage | Ongoing media continues (it does not pass through signaling); joins fail and in-meeting chat pauses until it recovers |
 
 ---
 

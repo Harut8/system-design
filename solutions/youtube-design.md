@@ -24,8 +24,8 @@ efficiency and codec choice are cost decisions, not just quality ones.
 
 ```text
 POST /videos                         {title, description, visibility} → {video_id, upload_url (resumable session)}
-PUT  {upload_url}                    Content-Range chunks → 308 + Range: bytes=0-{last} until complete
-PUT  {upload_url}  (empty body)      Content-Range: bytes */{total} → 308 + Range header = bytes received so far
+PUT  {upload_url}                    Content-Range chunks → 308 + Range: bytes=0-{last durably stored} until complete
+PUT  {upload_url}  (empty body)      Content-Range: bytes */{total} → 308 + Range header = bytes durably stored so far
 GET  /videos/{id}                    metadata + status: processing | ready | failed
 GET  /videos/{id}/manifest.m3u8      HLS master playlist (or DASH .mpd); signed for private videos
 GET  <cdn>/v/{id}/{rendition}/{encode_version}/{segment}.m4s   media segments
@@ -38,7 +38,7 @@ POST /videos/{id}/views              view beacon from the player (batched)
 
 ```text
 videos       (video_id PK, owner_id, title, description, visibility, status, duration, created_at)
-renditions   (video_id, rendition) PK, codec, resolution, bitrate, manifest_path, status
+renditions   (video_id, rendition) PK, codec, resolution, bitrate, encode_version, manifest_path, status
 jobs         (job_id PK, video_id, stage, chunk_index?, status, attempts, worker, lease_until)
 originals    object storage: originals/{video_id}             (never deleted while the video exists)
 segments     object storage: v/{video_id}/{rendition}/{encode_version}/{n}.m4s + playlists
@@ -79,15 +79,21 @@ view_counts  (video_id) → count, updated by a stream job
   has (tus does the same with `HEAD` and `Upload-Offset`), and continues from there.
 - Behind the session, S3 multipart upload stores the file. It allows at most 10,000 parts, so a
   256 GB file needs parts of at least 256 GB / 10,000 ≈ 26 MB: the upload service buffers client
-  chunks into parts of 32 MB or more.
+  chunks into parts of 32 MB or more. The `Range` in each `308` covers only bytes in parts that
+  storage has completed, not bytes still in the service's buffer, so a crash of the upload service
+  loses nothing it reported; the client always continues from the reported `Range`, even if that
+  is behind what it sent. (Alternative: stage each client chunk durably first, then report it.)
 - Bytes go through a thin upload service straight to storage; API servers handle only metadata.
 - On completion, storage emits an event that starts processing.
 
 ### 5.2 Transcoding pipeline
 
 - **Inspect** the original (codec, resolution, duration, corruption).
-- **Split** it into chunks of a few seconds aligned to keyframes (GOP boundaries), so each chunk
-  encodes independently.
+- **Split** it into chunks whose length is a multiple of the segment duration (for example 4
+  segments of 4 s), so chunk edges fall on segment boundaries. Source keyframes rarely land
+  exactly there, so each worker starts decoding at the source keyframe before its chunk start and
+  drops the frames before the boundary; each chunk then encodes independently and starts with an
+  IDR frame.
 - **Encode** chunks in parallel across many workers into a **bitrate ladder**, for example 144p,
   240p, 360p, 480p, 720p, 1080p, 1440p, 4K, each at a target bitrate. A 2-hour video split into
   2,000 chunks finishes in minutes instead of hours.
@@ -166,7 +172,7 @@ sudden jumps are held for fraud review.
 | Phase | Build | Signal to move on |
 |---|---|---|
 | MVP | Upload to object storage, one encoding job per video into 3 H.264 renditions, HLS via a CDN | Long videos take hours to process |
-| Growth | Resumable uploads, chunked parallel encoding, full ladder, view counter stream, signed URLs | Storage and egress bills dominate |
+| Growth | Resumable uploads, chunked parallel encoding, full ladder, view counter stream, path-prefix tokens or signed cookies for private videos | Storage and egress bills dominate |
 | Scale | Per-title encoding, AV1/VP9 for popular videos, cold-tier originals, CDN pre-warming, ISP caches | |
 
 ---
@@ -175,6 +181,6 @@ sudden jumps are held for fraud review.
 
 - **Mid:** object storage + CDN, a transcoding queue, multiple resolutions.
 - **Senior:** resumable uploads, chunked parallel encoding, ABR with HLS/DASH, immutable segments,
-  signed URLs, async view counts.
+  path-prefix tokens or signed cookies, async view counts.
 - **Staff:** egress arithmetic driving codec and caching choices, popularity-aware encoding,
   storage tiering, pre-warming and coalescing, live streaming differences.

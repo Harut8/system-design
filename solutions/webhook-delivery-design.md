@@ -47,7 +47,9 @@ timestamps older than a few minutes (replay protection), and deduplicate by `Web
 ```text
 endpoints    (endpoint_id PK, account_id, url, event_types, secrets[], status: active | disabled, failure_since)
 events       (event_id PK, account_id, type, payload_ref, created_at)        retained 30 days
-deliveries   (event_id, endpoint_id) PK → status, attempts, next_attempt_at, last_status_code, last_error
+deliveries   (event_id, endpoint_id) PK → worker_shard, status, attempts, next_attempt_at, last_status_code, last_error
+               index (worker_shard, next_attempt_at)     pickup of due rows; worker_shard = hash(endpoint_id) mod N
+               index (endpoint_id, next_attempt_at)      per-endpoint caps, backlog and the customer UI
 attempt_log  (event_id, endpoint_id, attempt_no) → ts, status_code, latency, response_snippet   for the customer UI
 ```
 
@@ -69,7 +71,7 @@ attempt_log  (event_id, endpoint_id, attempt_no) → ts, status_code, latency, r
             - 2xx → done; else schedule retry (backoff + jitter)
                        │ failures
                        ▼
-          Delay queue indexed by (endpoint_id, next_attempt_at) ──▶ workers pick up due rows
+          Delay queue indexed by (worker_shard, next_attempt_at) ──▶ each worker polls its shards for due rows
           Endpoint health: failure streak → auto-disable after 3 days → email customer
 ```
 
@@ -87,12 +89,13 @@ at-least-once, so the `Webhook-Id` lets customers deduplicate.
 ### 5.2 Retries and isolation
 
 - **Backoff schedule:** for example 5 s, 30 s, 2 min, 10 min, 1 h, then every 6 h until 3 days
-  (≈17 attempts in all), each with jitter. Retries live in a durable delay queue (time buckets in a database or a
-  scheduler), so a worker restart loses nothing.
+  (≈17 attempts in all), each with jitter. Retries live in a durable delay queue (rows indexed by
+  (worker_shard, next_attempt_at) in a database, or a scheduler), so a worker restart loses nothing.
 - **Per-endpoint isolation:** 1M real queues would be too many, and Kafka partitions keyed by
   endpoint would let a slow endpoint block its partition neighbours. Instead, "per-endpoint
-  queues" are rows in the DB-backed delay queue indexed by (endpoint_id, next_attempt_at). Each
-  endpoint has a concurrency cap (for example 10 in-flight requests) and a rate limit, plus a cap
+  queues" are rows in the DB-backed delay queue. Workers own shards and pick up due rows through
+  the (worker_shard, next_attempt_at) index, never by probing 1M endpoints; the (endpoint_id,
+  next_attempt_at) index serves per-endpoint caps and the customer UI. Each endpoint has a concurrency cap (for example 10 in-flight requests) and a rate limit, plus a cap
   per destination host (many endpoints can share one server). A worker never waits on an endpoint:
   at its cap or with its breaker open, the delivery is parked back in the delay queue. Short
   timeouts (10 s) and async I/O keep slow endpoints cheap; chronically slow endpoints are routed
@@ -107,10 +110,13 @@ at-least-once, so the `Webhook-Id` lets customers deduplicate.
   the attempt timestamp lets customers reject replays. Secret rotation keeps the old secret valid
   for a window and sends both signatures (`v1,<a> v1,<b>`) during it. Secrets are encrypted at rest.
 - **SSRF:** a customer URL is untrusted. Validate the scheme (https) and port (443, or a short
-  allow-list). Resolve DNS **at send time** and refuse 0.0.0.0/8, private (10/8, 172.16/12,
-  192.168/16), 100.64.0.0/10, loopback, link-local (169.254/16, metadata), and IPv6 `::1`,
-  `fc00::/7`, `fe80::/10` and IPv4-mapped `::ffff:a.b.c.d`. Parse decimal and octal IP forms
-  before checking. Then **connect to the validated IP** (Host and SNI = the hostname) so a second
+  allow-list). Resolve DNS **at send time** and allow only globally routable unicast addresses
+  (an `is_global` check), rather than keeping a deny-list. That rejects, for example, 0.0.0.0/8,
+  private (10/8, 172.16/12, 192.168/16), 100.64.0.0/10, loopback, link-local (169.254/16,
+  metadata), 198.18.0.0/15, multicast and broadcast, and IPv6 `::`, `::1`, `fc00::/7`,
+  `fe80::/10` and multicast. Unwrap addresses that embed IPv4 (IPv4-mapped `::ffff:a.b.c.d`, NAT64
+  `64:ff9b::/96`, 6to4 `2002::/16`) and check the inner address too, or refuse them. Parse decimal
+  and octal IP forms before checking. Then **connect to the validated IP** (Host and SNI = the hostname) so a second
   lookup cannot rebind to an internal address; the egress proxy enforces the check itself. Re-check
   after redirects, or do not follow them.
 - Send from a dedicated egress proxy fleet in an isolated network with no route to internal

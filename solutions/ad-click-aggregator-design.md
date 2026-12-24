@@ -113,12 +113,13 @@ Three pieces together:
 ### 4.4 Hot ads
 
 Kafka partitions by `ad_id`, so one viral ad lands on one partition and one task. Fix it with
-**key salting**: for ads above a click-rate threshold, use key `ad_id#(hash(impression_id) % N)`.
+**key salting**: for ads above a click-rate threshold, use key `ad_id#(1 + hash(impression_id) % N)`.
 Each sub-key is counted in parallel; a second, small aggregation step sums the N partial counts per
 `(ad, minute)`. Late updates and early firings re-emit a sub-key's full partial, so the combine
 step keeps the **latest** partial per `(ad, minute, salt)` in state and re-sums; it never adds
-(or store salted rows and sum at query time). An unsalted ad counts as salt 0, so an ad that
-switches into salting mid-window just adds partials. Dedup runs in its own stage keyed by
+(or store salted rows and sum at query time). Salted sub-keys are numbered 1..N and an unsalted
+ad counts as salt 0, so an ad that switches into salting mid-window just adds partials and never
+collides with one of them. Dedup runs in its own stage keyed by
 `impression_id`, before salting, so the switch cannot split one impression's dedup state.
 
 ### 4.5 Storage and queries
@@ -140,12 +141,13 @@ switches into salting mid-window just adds partials. Dedup runs in its own stage
   also checks impression ids seen in earlier hours within the dedup TTL. The batch applies the
   same dedup and the latest fraud decisions and writes **reconciled** counts; a daily run redoes
   the day with late fraud decisions and the very late side output.
-- Reconciled counts overwrite the fast-path rows for that period and are the only numbers billing
-  uses. Dashboards show a "final" badge only after the daily run.
+- Reconciled counts go to their own tables, which the fast path never writes, so a late stream
+  emit cannot overwrite them. Reads prefer the reconciled row for a period when one exists, and
+  billing uses only reconciled counts. Dashboards show a "final" badge only after the daily run.
 - Alert when fast and reconciled numbers differ by more than a small threshold: it is the best
   early signal of a bug in the stream job.
 - Fixing a bad deploy: raw events are immutable, so re-run the batch job (or replay the stream job
-  over the archived log) for the affected hours and overwrite.
+  over the archived log) for the affected hours and overwrite their rows.
 
 ---
 
@@ -202,5 +204,5 @@ What not to build yet: a custom stream processor or a custom OLAP engine.
 | Time | Event time with watermarks | Simplicity of processing time | Never for billing |
 | Dedup | Exact keyed state | Memory (vs Bloom filter) | Counts are not billed |
 | Output | Upsert full counts | Raw throughput of increments | Sink cannot upsert (use transactional writes) |
-| Correctness | Batch reconciliation overwrites | Two pipelines to run | Stream alone is provably exact and fraud decisions are instant |
+| Correctness | Batch reconciliation supersedes the stream | Two pipelines to run | Stream alone is provably exact and fraud decisions are instant |
 | Hot keys | Salting above a threshold | Extra combine step | No skewed ads |

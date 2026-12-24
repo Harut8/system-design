@@ -140,12 +140,14 @@ gateway → if no session, mark for push notification.
 - **Ordering:** each conversation has one sequencer at a time. The message service owns
   conversations by hashing `conversation_id` to a partition (for example a Kafka partition or a
   shard of the service with a lease). Within that partition, it assigns `seq = last_seq + 1` and
-  writes the message. Every device sorts by `(epoch, seq)`, so all devices show the same order.
+  writes the message. Every device sorts by `seq`, so all devices show the same order.
 - **Fencing:** a lease alone can leave two sequencers live during a handover. The lease carries
-  an `epoch` (fencing token), bumped on every sequencer or region failover. The new owner reads the
-  last seq from the store before assigning, and the store accepts a message only as a conditional
-  insert: `(conversation_id, seq)` must be absent and the epoch not older than the conversation's
-  current one. A paused old sequencer's writes are rejected.
+  an `epoch` (fencing token), bumped on every sequencer or region failover. The epoch sits in the
+  high bits of seq, and the new owner starts at `(epoch << 40) + 1`, past any number an older owner
+  could have issued (even one never replicated). So plain seq never repeats and only grows, which
+  ACKs, SYNC cursors, `delivered_seq`, `joined_seq` and receipts rely on. The store accepts a
+  message only as a conditional insert: `(conversation_id, seq)` must be absent and the epoch not
+  older than the conversation's current one. A paused old sequencer's writes are rejected.
 - **Send path is idempotent:** the phone sends `client_msg_id`. The sequencer checks `send_dedup`;
   on a retry after a timeout it returns the same `seq` instead of assigning a new one. The sender's
   single grey tick means "durably stored".
@@ -153,7 +155,9 @@ gateway → if no session, mark for push notification.
   below which it has everything. Live pushes and `SYNC` pages can arrive out of order, so on a gap
   the device asks for the missing range instead of acknowledging past it. The server advances
   `device_cursors.delivered_seq`; anything above the cursor is re-sent on reconnect. The device
-  drops duplicates by `(epoch, seq)`, and by `client_msg_id` for a message resent after failover.
+  drops duplicates by `seq`, and by `client_msg_id` for a message resent after failover. The jump
+  to a new epoch (the high bits change) looks like a gap; the old epoch is fenced, so the range
+  request returns all it will ever hold, and an empty answer closes the gap.
 - **Offline sync:** on reconnect the device sends its cursors; the server streams the gap in pages
   (newest conversations first). Three weeks offline means a paginated catch-up, never a single burst.
 - **Receipts** are just more small messages, aggregated: "delivered up to seq N" instead of one
@@ -206,7 +210,7 @@ large payloads.
 | Session registry partition lost | Entries rebuild as gateways re-register their connections; meanwhile deliveries fall back to push notifications and sync on next open. |
 | Message store slow | Sends queue in the message service with a bounded buffer; past it, gateways reply "retry" and the phone keeps the message pending (single clock icon). |
 | Push provider outage | Messages still wait in the store; users get them when they open the app. |
-| Region outage | Users have a home region for their conversations. Each message is replicated to a second region before `SENT` (adds tens of ms), so promoting that region loses no acknowledged message. Messages without `SENT` stay pending on the phone and are resent; dedup by `client_msg_id` makes that safe. Promotion bumps the epoch, so a seq the new region assigns never collides with one a device already holds. |
+| Region outage | Users have a home region for their conversations. Each message is replicated to a second region before `SENT` (adds tens of ms), so promoting that region loses no acknowledged message. Messages without `SENT` stay pending on the phone and are resent; dedup by `client_msg_id` makes that safe. Promotion bumps the epoch, which sits in the high bits of seq, so every seq the new region assigns is above any a device already holds and none collides. |
 
 ---
 

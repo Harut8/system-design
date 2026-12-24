@@ -31,8 +31,8 @@ DELETE /links/{code}                                     owner only
 **302 vs 301:** a 301 is cacheable by default (RFC 9110), and without `Cache-Control` browsers may
 keep it indefinitely, so later clicks never reach us (no analytics, no way to disable a bad link
 for people who already visited). A 302 is not cached unless headers say so. Use **302** (or 307)
-with `Cache-Control: public, s-maxage=60-300, max-age=0`: the CDN keeps it for 1-5 minutes,
-browsers do not. Cap the TTL at `expires_at − now`. A 301 with the same headers behaves alike;
+with `Cache-Control: public, s-maxage=300, max-age=0`: the CDN keeps it for 5 minutes (tunable,
+anywhere from about 1 to 5), browsers do not. Cap the TTL at `expires_at − now`. A 301 with the same headers behaves alike;
 the status code matters less than `Cache-Control`.
 
 ---
@@ -90,8 +90,10 @@ do. Every insert, generated or custom, is conditional; a taken alias returns 409
   without reaching our servers. Short TTL keeps takedowns and expiries effective.
 - **Redis next:** `code → long_url, status, expires_at`, LRU, sized for the hot set. Cache misses
   for nonexistent codes too (negative caching for a few seconds) so scanners cannot hammer the
-  store. Creating a link deletes its key in Redis and purges it at the CDN, so a code probed just
-  before it existed does not keep returning 404.
+  store. Creating a link deletes its key in Redis, so a code probed just before it existed does
+  not keep returning 404. 404s are not cached at the CDN (`Cache-Control: no-store`, or at most
+  `s-maxage=5`), so creates need no CDN purge: purging on every create (~3K/s at peak) would
+  exceed many CDNs' purge rate limits. Purges are kept for rare events like takedowns.
 - **Store last:** a key-value lookup by primary key, single-digit milliseconds.
 - Expiry is checked on read (410). A background job later replaces expired and deleted rows with a
   tombstone (code, status) and drops the long URL; a code is never reused, so nobody can re-register

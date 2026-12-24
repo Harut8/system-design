@@ -48,10 +48,17 @@ Driver state (in memory + durable copy):     driver_id → status: available | o
                                              trip_id?, offer_id?, offer_expires_at?, version
 trips (durable, e.g. Postgres or a distributed SQL store, partitioned by city):
     trip_id, rider_id, driver_id, status, pickup, dropoff, quote, timestamps, version
-    UNIQUE (driver_id) WHERE status IN ('driver_assigned', 'driver_arrived', 'in_progress')
-    UNIQUE (rider_id)  WHERE status IN ('requested', 'matching', 'driver_assigned', 'driver_arrived', 'in_progress')
+active_driver_trip (driver_id PK, trip_id)   row inserted with the assignment, deleted when the trip ends
+active_rider_trip  (rider_id PK, trip_id)    row inserted with the request, deleted when the trip ends
+    (same database and same transaction as the trip update; not partitioned by city)
 location_history (Kafka → object storage / column store):   every ping, for fares, safety and ML
 ```
+
+The "one active trip per driver and per rider" rule cannot be a partial unique index on `trips`:
+Postgres rejects a unique index on a partitioned table unless it includes the partition key, and
+a per-city index would miss a driver with active trips in two cities. The two small
+`active_*_trip` tables, keyed by driver and by rider, enforce it with their primary keys; a store
+with global unique indexes (some distributed SQL databases) could use indexes on `trips` instead.
 
 ---
 
@@ -121,9 +128,9 @@ Sharding: by city (or by large region cell). A city fits on one or a few nodes (
    CAS the driver back to `available` (only if still on this offer), try the next candidate.
 4. The rider request is idempotent (Idempotency-Key), so a retry does not create a second ride.
 5. **Backstop in the trips DB**: driver state is in memory with async replication, so a failover can
-   lose a CAS (or an accept can race the sweeper) and offer one driver twice. The partial unique indexes in §3 make the second
-   assignment fail: one active trip per driver, and one per rider (which also stops two requests
-   from two rider devices).
+   lose a CAS (or an accept can race the sweeper) and offer one driver twice. The primary keys of
+   `active_driver_trip` and `active_rider_trip` (§3) make the second assignment fail: one active
+   trip per driver, and one per rider (which also stops two requests from two rider devices).
 
 Alternative: **one matcher per cell** (single writer) avoids CAS conflicts entirely, at the cost
 of a hot spot in busy cells. **Batch matching** (collect requests for 2-5 s, solve a bipartite
@@ -161,7 +168,7 @@ the driver's position, and only for the duration of the trip.
 | ETA service slow | Fall back to straight-line distance × city speed factor; quality drops, matching continues |
 | Driver app loses connectivity | Trip state is server-side; the app resyncs on reconnect; fare uses the recorded trace filled in with the planned route |
 | Matching service crashes mid-offer | The sweeper reverts drivers whose `offer_expires_at` has passed to `available`; trips stuck in `matching` are retried by a sweeper |
-| Driver-state node fails over | Async replica may miss a recent CAS, so a driver can be offered twice; the trips DB unique indexes reject the second assignment |
+| Driver-state node fails over | Async replica may miss a recent CAS, so a driver can be offered twice; the `active_driver_trip` primary key in the trips DB rejects the second assignment |
 | Hot cell (stadium) | Finer H3 resolution for that cell, batch matching, surge pricing, and a queue with honest wait times |
 | Zone failure | Stateless services across zones; trips DB with synchronous replica in another zone |
 

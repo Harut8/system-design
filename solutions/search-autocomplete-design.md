@@ -21,13 +21,18 @@ from memory, and cache everywhere.
 
 ```text
 GET /suggest?q=new%20yo&lang=en&country=US&limit=10
-  → {"prefix": "new yo", "suggestions": ["new york times", "new york weather", ...]}
-  Cache-Control: public, max-age=60, s-maxage=300   (shared endpoint: no cookies, no user data)
+  → {"prefix": "new yo", "suggestions": ["new york times", "new york weather", ...],
+     "next": {"new yor": [...], "new you": [...]}}     lists for the likely next keystrokes (5.2)
+  Cache-Control: public, max-age=60, s-maxage=300   1-3 character prefixes
+  Cache-Control: public, max-age=60, s-maxage=0     longer prefixes (shared endpoint either way:
+                                                    no cookies, no user data)
 ```
 
-Browsers keep a response 60 s, the CDN 5 minutes; a CDN purge cannot reach browser caches, so the
-browser TTL stays short. Client side: debounce (~50-100 ms), cancel in-flight requests when a new
-keystroke arrives, and cache responses in the browser by prefix.
+Browsers keep a response 60 s. The CDN keeps 1-3 character prefixes for 5 minutes and passes
+longer ones through (`s-maxage=0`), since they repeat less across users. A CDN purge cannot reach
+browser caches, so the browser TTL stays short. Client side: debounce (~50-100 ms), cancel
+in-flight requests when a new keystroke arrives, and cache responses (and their `next` lists) in
+the browser by prefix.
 
 ---
 
@@ -82,7 +87,8 @@ prefixes that get traffic, and a compressed radix trie for the long tail of deep
 - **Shard by prefix range**, using traffic to choose boundaries (prefixes starting with "s" are
   far busier than "x"), not one shard per letter. Each shard is replicated for read throughput.
 - **Caching:** short prefixes (1-3 characters) are the busiest and least specific; cache them at
-  the CDN for minutes. Longer prefixes are served from memory directly.
+  the CDN for 5 minutes. Longer prefixes are sent with `s-maxage=0` and served from memory
+  directly.
 - **Next keystroke:** separate prefetch requests add load. Instead, return the lists for the likely
   child prefixes in the same response, so the next keystroke is answered from the client.
 

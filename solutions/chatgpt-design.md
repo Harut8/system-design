@@ -60,7 +60,7 @@ CDNs, and has a built-in reconnect with `Last-Event-ID`. WebSocket would add sta
 conversations   (conversation_id PK, user_id, title, model, created_at, updated_at, summary?, deleted_at)
 messages        (conversation_id, message_id) PK, parent_message_id, role, content, model, token_counts,
                 status: queued | streaming | complete | cancelled | failed, created_at
-stream_buffer   (Redis stream, TTL ~10 min): message_id → token chunks with offsets, status
+stream_buffer   (Redis stream, TTL ~10 min): message_id → token chunks (text + token ids) with offsets, status
 usage           (user_id, day) → tokens_in, tokens_out, by model                          rate limits and billing
 ```
 
@@ -89,7 +89,8 @@ allows edits and regenerations as branches without rewriting history.
    └──GET /streams/{id}?offset (SSE)──▶ ┌──────────────┐  read  ┌───────────────────────────────┐
                                         │ Stream edge  │◀───────│ Stream buffer (Redis stream)  │
                                         └──────────────┘        └───────────────────────────────┘
-   Side paths: input/output moderation (async classifiers), usage metering, evals on sampled traffic
+   Side paths: input moderation (sync, with timeout); output moderation (on chunks); usage metering;
+   evals on sampled traffic
 ```
 
 ---
@@ -151,13 +152,16 @@ Each turn resends the whole conversation, so turn N costs roughly N times turn 1
 
 ### 5.5 Cancellation
 
-- **Still queued:** `POST /cancel` removes the job from its tier queue; it never reaches a GPU.
+- **Still queued:** `POST /cancel` sets the row `queued → cancelled` and removes the job from its
+  tier queue. Dispatch is itself a conditional update (`queued → streaming` only if still
+  `queued`), so a job that was already popped, or re-enqueued by the sweeper, is skipped and never
+  reaches a GPU.
 - **Running:** the API pushes the cancel to the owning worker (the router knows which), which
   calls the engine's abort for that sequence and frees its KV-cache blocks at once. No polling of
   Redis on every decode step. Freeing GPU memory matters more than the HTTP response.
-- **Cancel vs complete race:** the final status is a conditional update (`streaming → cancelled`
-  only if still `streaming`), so a cancel never overwrites a `complete` message; the partial text
-  is kept with the cancelled one.
+- **Cancel vs complete race:** cancel is a conditional update (`queued | streaming → cancelled`
+  only if still in one of those states), so a cancel never overwrites a `complete` message; the
+  partial text is kept with the cancelled one.
 
 ---
 
@@ -165,7 +169,7 @@ Each turn resends the whole conversation, so turn N costs roughly N times turn 1
 
 | Failure | What happens |
 |---|---|
-| GPU worker dies mid-generation | The router sees the stream stop. Another worker re-prefills the prompt plus the tokens already committed to the stream buffer and continues decoding from that offset (sampling again from scratch would produce different text). The client sees a pause, never rewritten text |
+| GPU worker dies mid-generation | The router sees the stream stop. Another worker re-prefills the prompt plus the tokens already committed to the stream buffer and continues decoding from that offset (sampling again from scratch would produce different text). The buffer stores token ids with each chunk's offset, and the new worker resumes from those ids, because re-tokenizing the committed text can split it differently. The client sees a pause, never rewritten text |
 | Stream buffer node lost | Clients reconnect; the worker republishes from its in-memory sequence; if lost entirely, the message completes in the store and shows on refresh |
 | Region out of GPUs | New conversations route to another region; continuing ones stay put unless the wait exceeds the TTFT budget (then recompute the prefix in the new region) |
 | Moderation service slow | Input check has a strict timeout. On timeout the category is unknown, so decide by account: fail open for established low-risk accounts (with async review of the prompt), fail closed for new or flagged accounts. Output is checked in chunks alongside streaming |

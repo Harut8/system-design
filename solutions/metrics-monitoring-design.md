@@ -13,7 +13,7 @@ has full chapters; this page is the 45-minute version.
 | Samples | 6.7M/s | Write-optimized, append-only storage; no row-per-sample database. |
 | Bytes per sample | ~1.3 bytes after delta-of-delta timestamps and XOR value compression (Gorilla-style) | 6.7M × 86,400 × 1.3 B ≈ **750 GB/day** of metrics, ~11 TB for 15 days. Small enough to keep recent data in memory and on SSD, older in object storage. |
 | Active series | 100M | The label index and in-memory head block are sized by series count, not by samples. Cardinality is the real scaling limit. |
-| Head memory | 100M series × 3 replicas × ~4-8 KB ≈ **1.2-2.4 TB** of ingester RAM | ≈1.5 TB at ~15 GB per ingester → **~100+ ingesters**; series count, not samples, sizes the fleet. |
+| Head memory | 100M series × 3 replicas × ~4-8 KB ≈ **1.2-2.4 TB** of ingester RAM | 1.2-2.4 TB at ~15 GB per ingester → **~80-160 ingesters**; series count, not samples, sizes the fleet. |
 | Logs | 10 TB/day ≈ 116 MB/s | ~10× compression → ~1 TB/day, ~30 TB for 30 days in object storage. A full-text index is roughly 2× raw or more with replicas on SSD (≈600 TB for 30 days). How you index decides the bill. |
 
 ---
@@ -56,7 +56,7 @@ Logs use a different store: see 5.4.
 ## 4. High-level design
 
 ```text
- Hosts/pods: agent (scrape + collect logs, scrub secrets) ──remote write / OTLP──▶ ┌──────────────┐
+ Per-cluster Prometheus (scrape, local rules) ──remote write / OTLP──────────────▶ ┌──────────────┐
                                                                                    │ Distributors │ limits
                                                                                    └──────┬───────┘
                                                       shard by series, replicate ×3       ▼
@@ -71,7 +71,7 @@ Logs use a different store: see 5.4.
  Alerting: per-cluster Prometheus evaluates critical rules locally ─▶ Alertmanager (dedup, group, silence, route) ─▶ paging
            central ruler (cross-cluster rules only, separate pool) ─▶ same Alertmanager
  Meta-monitoring: an independent small Prometheus outside the platform + dead man's switch
- Logs: agents ─▶ log distributors ─▶ chunk store (labels index + compressed chunks in object storage)
+ Logs: log agent per host (scrub secrets) ─▶ log distributors ─▶ chunk store (labels index + compressed chunks in object storage)
 ```
 
 ---
@@ -87,7 +87,7 @@ the head block. Symptoms: ingesters run out of memory, queries slow down, cost e
 Controls:
 - Per-tenant limits on active series and on series per metric, enforced at the distributor (reject
   with a clear error).
-- Drop or rewrite high-cardinality labels at the agent (relabeling); normalize paths
+- Drop or rewrite high-cardinality labels in the per-cluster Prometheus (relabeling); normalize paths
   (`/users/123` → `/users/:id`).
 - Cardinality dashboards per team, so owners see what they cost.
 - Watch **churn**, not just active series: `pod` and `container_id` labels create new series on
@@ -142,7 +142,7 @@ quotas at the agent keep volume in check.
 |---|---|
 | Ingester dies | Two other replicas hold the series; the WAL replays on restart |
 | Object storage slow | Recent queries (from ingesters) still work; long-range queries degrade |
-| Ingest overload | Distributors shed by tenant according to limits; agents buffer and retry. After a long outage, buffered samples older than the head (~1 h) are rejected unless an out-of-order window is configured |
+| Ingest overload | Distributors shed by tenant according to limits; per-cluster Prometheus buffers (WAL) and retries remote write. After a long outage, buffered samples older than the head (~1 h) are rejected unless an out-of-order window is configured |
 | Query of death | Frontend limits and timeouts; queries cannot starve rule evaluation |
 | Whole platform down | Per-cluster Prometheus keeps evaluating critical rules and paging; external meta-monitoring pages the platform team |
 

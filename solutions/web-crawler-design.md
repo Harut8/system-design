@@ -49,11 +49,13 @@ and priority at the same time.
 ```text
 frontier      per frontier node, on disk or in a replicated log:
                 front queues (priority band → url_ids)
-                back queues  (host → url_ids), host heap (host → next_allowed_at), ip → next_allowed_at
+                back queues  (host → url_ids), host heap (host → next_allowed_at)
                 leases       (host, fetcher_id, lease_token, expires_at)
+ip_limiter    shared (e.g. Redis), checked at fetch time: resolved IP → next_allowed_at
 url_state     KV keyed by normalized-URL hash, partitioned by host: url, host, priority, status,
               last_fetch, http_status, etag/last_modified, content_hash, simhash, change_rate, next_fetch
-host_state    host → robots.txt (+ fetched_at), crawl delay, error/backoff state, page budget
+host_state    host → error/backoff state, page budget
+robots        origin (scheme, host, port) → robots.txt (+ fetched_at), crawl delay
 content       object storage, WARC-like files by crawl date: url, fetch time, headers, body;
               the url_state row points to (file, offset)
 ```
@@ -87,7 +89,11 @@ lease that expires returns the URLs to the queue; results commit with the lease'
 so a late write from the old holder is rejected.
 
 Shared hosting puts thousands of hosts behind one IP, so politeness per host is not enough: also
-limit requests per **resolved IP** (a second "next allowed time" keyed by IP).
+limit requests per **resolved IP**. That limit cannot be enforced on the frontier node: hosts
+behind one IP hash to different nodes, and the IP is known only after DNS. So the fetcher checks
+a shared limiter keyed by IP (a "next allowed time" per IP) after resolving and before
+connecting; if the IP is not ready, it waits or returns the URL to its host queue. (Alternative:
+route fetches to fetchers by IP hash.) Per-host politeness stays local to the frontier node.
 
 ### 3.2 Deduplication
 
@@ -112,13 +118,14 @@ limit requests per **resolved IP** (a second "next allowed time" keyed by IP).
 
   | Case | Rule |
   |---|---|
-  | 4xx (missing) | No restrictions: crawl allowed |
+  | 4xx other than 429 (missing) | No restrictions: crawl allowed |
+  | 429 (too many requests) | Treat as 5xx (Google does) |
   | 5xx or unreachable | Assume everything is disallowed; after a long outage (e.g. 30 days) use a cached copy or treat it as missing |
   | Redirects | Follow at least 5 |
   | Size | Parse limit of at least 500 KiB (Google stops at 500 KiB) |
   | Cache | At most 24 h, unless the file is unreachable |
 
-  `Crawl-delay` is not in the standard (Google ignores it); honoring it is a politeness choice.
+  `Crawl-delay` is not in RFC 9309 (Google ignores it); we honor it, per the requirements.
 - Fetchers are asynchronous (thousands of concurrent requests per node), with per-request
   timeouts, size limits and a cap on redirects.
 - Identify the crawler with a clear User-Agent and a page explaining it; publish IP ranges so

@@ -65,7 +65,8 @@ owns the slot map; clients cache it and refresh on redirects.
   would double latency for a cache).
 - A cross-zone hop breaks "p99 < 1 ms within a zone" for callers in the other zones. Either run one
   replicated cache per zone, send writes and invalidations to every zone and read locally
-  (Netflix EVCache style, at the cost of a copy per zone), or read from a local replica and accept
+  (Netflix EVCache style, at the cost of a copy per zone), or keep a replica in every zone (with 3
+  zones, two replicas per primary instead of one) and read from the local copy, accepting
   replication-lag staleness.
 - Async replication means failover loses recent writes, **deletes included**: a lost invalidation
   leaves a stale value until its TTL (so TTL bounds it), and an `INCR` counter can go backwards.
@@ -127,7 +128,7 @@ cache is eventually consistent by design and which data must bypass it (balances
 |---|---|
 | Node dies | Replica promoted; clients refresh slot map |
 | Whole cache cluster restarts empty | Database protection: admission control and rate limits on cache-miss traffic, gradual traffic ramp, cache warmup from a key list |
-| Network partition between zones | Clients use the nearest healthy owner; promotion requires a quorum of the manager to avoid two primaries. A primary on the minority side keeps accepting writes until `cluster-node-timeout`; those writes are lost |
+| Network partition between zones | Clients use the nearest healthy owner; promotion requires a quorum of the manager to avoid two primaries. A primary on the minority side keeps accepting writes until it loses contact with the manager quorum (in Redis Cluster, after `cluster-node-timeout`); those writes are lost |
 | Client timeout or cancel mid-request | Close that connection, never reuse it: a late reply would answer the next request on the pipeline with another key's value. Store the key (or its hash) in the value and check it on read |
 | Big value or slow command blocks a node | Value size limits, banned commands (`KEYS *`), slow-log alerts |
 

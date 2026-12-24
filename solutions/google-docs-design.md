@@ -34,8 +34,9 @@ HTTP: GET /docs/{id}/history?cursor= , POST /docs/{id}/restore {rev}, sharing en
 ```
 
 Each client has **at most one `OPS` batch in flight**. The server transforms a batch only over
-ops committed since `base_rev`, so a second unacknowledged batch (which already includes the
-first) would be transformed wrongly. Further edits are buffered until the `ACK`, then sent as one
+ops committed since `base_rev`, so a second unacknowledged batch, whose positions already assume
+the first batch is applied, would be transformed over the first batch again and land in the wrong
+place. Further edits are buffered until the `ACK`, then sent as one
 batch with `base_rev` = the acknowledged rev (as in Jupiter, Wave and ot.js).
 
 ---
@@ -125,10 +126,11 @@ better choice if offline-first or peer-to-peer editing is a core requirement.
   local view stays consistent.
 - Every op has an `op_id`; the owner ignores duplicates, so resending after a reconnect is safe.
 - Offline: the queue grows with `base_rev` fixed; on reconnect the client fetches ops since
-  `base_rev`, transforms its queue over them, and sends. If `base_rev` is older than the ops
-  still kept in the hot op log, transforming is no longer possible; the only option is the
-  fallback: diff the client's document against the current one, merge, and show a "your changes
-  were merged" notice.
+  `base_rev`, transforms its queue over them, and sends. If `base_rev` is older than the hot op
+  log, the missing ops must come from cold storage (§5.5), which is slow, and transforming a
+  long offline queue over many thousands of ops is impractical. So the client replays cold ops
+  when there are few, and only when there are too many falls back: diff the client's document
+  against the current one, merge, and show a "your changes were merged" notice.
 
 ### 5.4 Presence and cursors
 

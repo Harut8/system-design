@@ -54,7 +54,7 @@ Clients fetch cluster metadata (which broker leads which partition) and talk to 
 ```text
  Producers ──▶ partition leader ──replicate──▶ followers (other brokers, other zones)
                     │
- Consumers ◀── fetch from leader (or nearest replica) ── commit offsets to __offsets topic
+ Consumers ◀── fetch from leader (or nearest replica) ── commit offsets to __consumer_offsets topic
 
  ┌──────────────── Metadata quorum (Raft, 3-5 controller nodes) ────────────────┐
  │ topics, partition → leader + in-sync replicas, broker liveness, configs       │

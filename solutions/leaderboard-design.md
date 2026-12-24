@@ -35,6 +35,7 @@ GET  /boards/{board}/players/{player_id}/friends       → friends ranked
 ```text
 scores (Postgres or wide-column):  (player_id, board_id) → best_score, achieved_at        source of truth
                                    (running totals: total, achieved_at, last_log_offset)
+                                   held results: (player_id, board_id, match_id) → score, status pending | approved
 score_log (Kafka):                 every accepted result, for rebuilds and audits
 Redis sorted sets:                 lb:{board_id}  member = player_id, score = encoded score
 ```
@@ -54,16 +55,16 @@ is an acceptable fallback.
                         │ Score API │─────────▶│ Anti-cheat│────────────▶│ Kafka: score_log     │
                         └───────────┘          └───────────┘             │ (keyed by player_id) │
                                                                          └───┬──────────────┬───┘
-                                       consumer: upsert best score if higher │              │ consumer: ZADD GT to each active board
+                                       consumer: upsert best score if higher │              │ consumer: ZADD GT (best score) or ZADD of the encoded total
                                                                              ▼              ▼
                                                                      ┌───────────────┐    ┌──────────────────────────────────────┐
                                                                      │ scores DB     │    │ Redis (primary + replicas)           │
                                                                      └───────────────┘    │ lb:alltime, lb:daily:YYYY-MM-DD,     │
-                                                                                          │ lb:weekly:GGGG-Www (all with TTL     │
-                                                                                          │ except all-time)                     │
+                                                                                          │ lb:weekly:GGGG-Www (EXPIRE … NX on   │
+                                                                                          │ each write; all-time has no TTL)     │
                                                                                           └──────────────────┬───────────────────┘
                                                                                                              ▼
- Clients ─▶ Leaderboard API ─▶ top-100 cache (≤ 1 s) / ZREVRANK + ZRANGE … REV on replicas / friends via ZMSCORE
+ Clients ─▶ Leaderboard API ─▶ top-100 cache (≤ 500 ms) / ZREVRANK + ZRANGE … REV on replicas / friends via ZMSCORE
 ```
 
 The result is written once, to the log. Writing the DB and Redis directly from the API would be a
@@ -82,11 +83,12 @@ replays are safe.
   the timestamp. With the tie encoding, compute the new total in the scores DB (or a Lua script that
   keeps the raw total) and `ZADD` the freshly encoded value. `ZINCRBY` works only without the time encoding.
 - Top 100: `ZREVRANGE lb:alltime 0 99 WITHSCORES` (since Redis 6.2 written `ZRANGE lb:alltime 0 99 REV WITHSCORES`;
-  `ZREVRANGE` is deprecated but still works). Cache it for at most 1 s, or invalidate the cache
-  when a write beats the current 100th score.
+  `ZREVRANGE` is deprecated but still works). Cache it for at most 500 ms, or invalidate the
+  cache when a write beats the current 100th score.
 - My rank: `ZREVRANK lb:alltime <player>` (O(log N)), neighbors with `ZRANGE … REV` around that rank.
-- Writes go to the primary; rank reads to replicas. Replica lag is normally milliseconds; alert on
-  it, because cache age plus lag plus log consumer lag must stay within the 1 s freshness target.
+- Writes go to the primary; rank reads to replicas. Replica lag is normally milliseconds. Budget
+  for the 1 s freshness target: cache age ≤ 500 ms, log consumer lag plus replica lag under ~500 ms;
+  alert on both lags.
 
 ### 5.2 Exact rank when sharded
 
@@ -119,7 +121,10 @@ One key per period (`lb:daily:2026-12-24`, `lb:weekly:2026-W52`), written in par
 all-time board. A result goes to the board of its **match end time**, not its arrival time.
 "Reset" is simply starting to write to the next key at midnight UTC; no mass delete. Weekly keys
 use the ISO week-year (`%G-W%V`): with `%Y`, 29-31 Dec 2025 would land in 2025-W01 instead of
-2026-W01. TTL: a few days for daily keys, longer than 7 days (for example 14) for weekly ones.
+2026-W01. TTL: a few days for daily keys, longer than 7 days (for example 14) for weekly ones. `ZADD`
+creates a key without a TTL, so each write is followed by `EXPIRE <key> <ttl> NX` (Redis 7+; sets the
+TTL only if none is set). Results for a period that is already closed (snapshot taken) are not
+written to that period's board, which would recreate an expired key; they go to the audit log instead.
 When a period ends, wait a grace period (for example 10 minutes) until the consumers' position in
 the log is past the cutoff, so in-flight results are counted, then snapshot the final top N into
 the database for rewards and history.
@@ -130,8 +135,8 @@ the database for rewards and history.
 
 | Failure | What happens |
 |---|---|
-| Redis primary fails | Replica promoted; a few seconds of `ZADD`s may be lost. Redis holds no log offset, so rewind the Redis consumer to a point safely before the failover and replay; `ZADD GT` makes the replay idempotent. A plain running-total replay would double-count: unless each total carries its last applied offset, rebuild that board from the scores table |
-| Total loss of a board | Rebuild from the scores table (bulk `ZADD` in pipelines; minutes for 100M) |
+| Redis primary fails | Replica promoted; a few seconds of `ZADD`s may be lost. Redis holds no log offset, so rewind the Redis consumer to a point safely before the failover and replay; `ZADD GT` makes the replay idempotent. A plain running-total replay would double-count, unless the total and its last applied offset are stored together in Redis, written atomically by a Lua script; otherwise rebuild that board from the scores table |
+| Total loss of a board | Rebuild from the approved rows of the scores table (bulk `ZADD` in pipelines; minutes for 100M) |
 | Score API overload | Queue results in Kafka; leaderboard lags but nothing is lost |
 | Hot read on top 100 | Served from a short-lived cache, not Redis |
 
@@ -142,7 +147,9 @@ the database for rewards and history.
 - Scores come from game servers, never from clients. Results are signed by the server.
 - Plausibility checks (score per minute, sudden jumps, impossible combinations); suspicious
   scores go to a quarantine set `lb:{board}:pending`, shown only in the player's own view, so they
-  neither appear in the top 100 nor shift anyone's rank. After review they are `ZADD`ed to the public board.
+  neither appear in the top 100 nor shift anyone's rank. In the scores DB they are held with
+  `status = pending` and do not touch the best score or total. After review they become `approved`,
+  update the best score and are `ZADD`ed to the public board. Rebuilds read only approved rows.
 - Players can hide their name from public boards; boards show display names only.
 
 ---

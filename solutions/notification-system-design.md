@@ -53,8 +53,9 @@ outbox           (id, notification_id, payload)        written in the same trans
 deliveries       (notification_id, user_id, channel) PK → status (sending|sent|failed), lease_until,
                                                          provider, provider_msg_id, attempts, ts
 inbox            (user_id, created_at, notification_id) → read/unread       in-app channel
-broadcasts       (broadcast_id, segment_id, created_at, expires_at)  one row per blast; merged into
-                                                         the inbox at read time, not 100M inbox rows
+broadcasts       (broadcast_id, tz) → segment_id, visible_from, expires_at   one row per blast and
+                                                         time zone; merged into the inbox at read time
+broadcast_read   (user_id, broadcast_id) → read_at                 read state for broadcasts only
 ```
 
 `deliveries` is high volume; keep it in a wide-column store with a TTL (for example 90 days) and
@@ -76,8 +77,9 @@ roll up stats to `notifications`.
           │ fan-out      │  (per IANA time zone at send_at)                 │ → render → queue               │
           └──────────────┘                                                  └───────────────┬────────────────┘
                                                                                             ▼
-                               queues per (channel, priority): push.tx · push.bulk · email.tx · email.bulk
-                                                                sms.tx · sms.bulk · inbox write
+                               queues per (channel, priority): push.tx · push.normal · push.bulk
+                                                                email.tx · email.normal · email.bulk
+                                                                sms.tx · sms.normal · sms.bulk · inbox write
                                                                                             │
                      provider adapters per (channel, priority): rate limiters, circuit breakers,
                      failover, retry/delay topics ──▶ APNs/FCM, email, SMS
@@ -137,8 +139,11 @@ roll up stats to `notifications`.
 - **Quiet hours:** normal and bulk messages are deferred to the end of the user's quiet window,
   and dropped if their expiry passes first; transactional messages (2FA, password reset) bypass
   quiet hours.
-- **Broadcast inbox:** a blast writes one `broadcasts` row; the inbox read merges the broadcasts
-  matching the user's segments with their personal rows, instead of writing 100M inbox rows.
+- **Broadcast inbox:** a blast writes one `broadcasts` row per time zone, with `visible_from` set
+  to that zone's send time, instead of 100M inbox rows. The inbox read merges the user's personal
+  rows with broadcasts that match their segments and time zone and have `visible_from` ≤ now, so
+  Tokyo does not see a 9 am Berlin blast early. Read state for broadcasts is kept per user in
+  `broadcast_read` (or as one last-read timestamp per user).
 
 ### 5.4 Dedup and frequency caps
 
@@ -149,8 +154,11 @@ roll up stats to `notifications`.
 - Workers insert the `(notification_id, user_id, channel)` row as `sending` with a short lease
   before calling the provider, and mark it `sent` once the provider accepts. A redelivered queue
   message skips a `sent` row and resends a `sending` row whose lease has expired (the worker died
-  mid-call). Skipping on the row alone would lose a message when a worker crashes after the insert;
-  the lease trades that for a very rare duplicate, so say so.
+  mid-call). A `sending` row whose lease has **not** expired may belong to a worker that is still
+  mid-call or one that just died, so the message goes to the retry/delay topic and is checked again
+  after `lease_until`; it is never committed and dropped. Skipping on the row alone would lose a
+  message when a worker crashes after the insert; the lease trades that for a very rare duplicate,
+  so say so.
 - **Frequency caps** per user and category (for example at most 3 marketing pushes a day) kept in
   Redis counters with daily expiry: `INCR` first, then compare with the cap and skip if over, so
   concurrent workers cannot both pass a read-then-write check. Transactional categories are exempt.

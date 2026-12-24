@@ -137,6 +137,9 @@ read-heavy, cacheable and never on the contention path.
 
 ```sql
 BEGIN;
+UPDATE holds SET status = 'EXPIRED'                          -- the user's own lapsed holds (§7)
+ WHERE user_id = $user_id AND event_id = $event_id
+   AND status = 'ACTIVE' AND expires_at < now();
 INSERT INTO holds (hold_id, event_id, user_id, seat_count, expires_at, status, idempotency_key)
 VALUES (...) ON CONFLICT (user_id, idempotency_key) DO NOTHING
 RETURNING hold_id;
@@ -206,29 +209,42 @@ Payments are slow and can fail in odd ways (timeout after charging). The flow is
 1. `checkout`: in one transaction, move the hold to `PAYING` only if it is still live, and create
    the `PENDING` order:
    ```sql
+   SELECT status FROM holds WHERE hold_id = $h AND user_id = $u FOR UPDATE;
+   -- PAYING: a retry. COMMIT and return the same PaymentIntent. Not ACTIVE: ROLLBACK, 409.
    UPDATE seats SET status = 'PAYING'
     WHERE hold_id = $h AND status = 'HELD' AND hold_expires_at > now();
    -- rows < holds.seat_count: ROLLBACK, 409 (hold expired or reclaimed)
+   UPDATE holds SET status = 'PAYING' WHERE hold_id = $h;   -- lapsed-hold cleanup skips it now
+   INSERT INTO orders (order_id, hold_id, user_id, amount_cents, status)
+   VALUES (..., 'PENDING');
    ```
    Then create the provider's PaymentIntent with **idempotency key = hold_id**, so a retried
-   checkout never creates a second charge. A retry that finds the hold already `PAYING` returns
-   the same PaymentIntent. The sweeper skips `PAYING` holds until a hard timeout, say 15 minutes.
-   At the hard timeout it **cancels the PaymentIntent first** and releases the seats only if the
-   cancel succeeds; if the provider says the payment already succeeded, it confirms the order.
+   checkout gets the same PaymentIntent back and never creates a second charge. The sweeper skips
+   `PAYING` holds until a hard timeout, say 15 minutes. At the hard timeout it **cancels the
+   PaymentIntent first** and releases the seats only if the cancel succeeds; if the provider says
+   the payment already succeeded, it confirms the order with the webhook's transaction below.
 2. Provider calls our webhook (verify the signature). In one transaction:
    ```sql
    INSERT INTO webhook_events VALUES ($provider_event_id) ON CONFLICT DO NOTHING;
-   -- 0 rows: duplicate event. Order already PAID: also a no-op. Return 200.
-   UPDATE seats SET status = 'SOLD' WHERE hold_id = $hold_id AND status = 'PAYING';
+   -- 0 rows: duplicate event. Return 200.
+   SELECT status FROM orders WHERE hold_id = $h FOR UPDATE;  -- serializes with the sweeper
+   -- PAID (the sweeper or reconciliation got there first): no-op, COMMIT, return 200.
+   UPDATE seats SET status = 'SOLD' WHERE hold_id = $h AND status = 'PAYING';
    -- rows = holds.seat_count:
-   UPDATE orders SET status = 'PAID' ...;
+   UPDATE holds SET status = 'CONFIRMED' WHERE hold_id = $h;
+   UPDATE orders SET status = 'PAID' WHERE hold_id = $h;
    INSERT INTO outbox (event) VALUES ('order_paid', ...);
-   -- otherwise (seats were released): ROLLBACK, then in a new transaction set the order
-   -- REFUND_PENDING and emit 'order_refund'. No PAID, no order_paid.
+   -- otherwise (seats were released): ROLLBACK, then in a new transaction:
+   INSERT INTO webhook_events VALUES ($provider_event_id)   -- again: ROLLBACK removed it
+     ON CONFLICT DO NOTHING;
+   UPDATE orders SET status = 'REFUND_PENDING'
+    WHERE hold_id = $h AND status IN ('PENDING', 'CANCELLED');
+   -- 1 row: INSERT INTO outbox (event) VALUES ('order_refund', ...). No PAID, no order_paid.
    ```
 3. The outbox relay publishes `order_paid`; ticket issuance and email consume it idempotently.
-4. A **reconciliation job** compares provider charges with orders every few minutes and refunds
-   any charge without a matching paid order. Never rely on the webhook alone.
+4. A **reconciliation job** compares provider charges with orders every few minutes. For a
+   succeeded charge whose order is not `PAID`, it runs the webhook's transaction: confirm if the
+   seats are still `PAYING`, else refund. Never rely on the webhook alone.
 
 Say the edge case explicitly: the hard timeout cancels the payment before it frees the seats, so a
 slow payer is either confirmed or cleanly cancelled. A refund is the fallback only when the seats
