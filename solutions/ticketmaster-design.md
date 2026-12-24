@@ -164,10 +164,11 @@ lock is acquired under Read Committed. Two concurrent holds on the same seat ser
 sees `status = 'HELD'` and updates zero rows. Sorting `$seat_ids` alone does not fix lock order (a
 scan locks rows in physical order), so the `SELECT ... ORDER BY seat_id FOR UPDATE` takes the locks
 in a fixed order first, which avoids deadlocks between two multi-seat holds. Checkout, the webhook
-and the sweeper change one hold's seats; they take the same `ORDER BY seat_id FOR UPDATE` lock
-first, or they could deadlock with a hold request for those seats. The idempotent
-`INSERT` first means a client retry after a lost response gets its own hold back instead of a 409
-for seats it already holds.
+and the sweeper change one hold's seats; after locking that hold's row (the webhook and the
+sweeper's hard timeout: its order row), they lock its seats with the same `ORDER BY seat_id FOR
+UPDATE` before updating them, or they could deadlock with a hold request for those seats. The
+idempotent `INSERT` first means a client retry after a lost response gets its own hold back
+instead of a 409 for seats it already holds.
 
 The `OR ... hold_expires_at < now()` clause is **lazy expiry**: correctness does not depend on the
 sweeper running on time for `HELD` seats; there the sweeper only makes the seat map look right.
@@ -215,6 +216,7 @@ Payments are slow and can fail in odd ways (timeout after charging). The flow is
    ```sql
    SELECT status, event_id FROM holds WHERE hold_id = $h AND user_id = $u FOR UPDATE;  -- $e
    -- PAYING: a retry. COMMIT and return the same PaymentIntent. Not ACTIVE: ROLLBACK, 409.
+   SELECT seat_id FROM seats WHERE event_id = $e AND hold_id = $h ORDER BY seat_id FOR UPDATE;
    UPDATE seats SET status = 'PAYING'
     WHERE event_id = $e AND hold_id = $h AND status = 'HELD' AND hold_expires_at > now();
    -- rows < holds.seat_count: ROLLBACK, 409 (hold expired or reclaimed)
@@ -236,6 +238,7 @@ Payments are slow and can fail in odd ways (timeout after charging). The flow is
    -- 0 rows: duplicate event. Return 200.
    SELECT status FROM orders WHERE hold_id = $h FOR UPDATE;  -- serializes with the sweeper
    -- PAID (the sweeper or reconciliation got there first): no-op, COMMIT, return 200.
+   SELECT seat_id FROM seats WHERE event_id = $e AND hold_id = $h ORDER BY seat_id FOR UPDATE;
    UPDATE seats SET status = 'SOLD' WHERE event_id = $e AND hold_id = $h AND status = 'PAYING';
    -- rows = holds.seat_count:
    UPDATE holds SET status = 'CONFIRMED' WHERE hold_id = $h;

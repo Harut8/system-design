@@ -85,9 +85,11 @@ every region.
 - **Pause unwatched layers:** in a 1,000-person meeting most senders are thumbnails or off
   screen. The SFU tells each sender which layers anyone is watching, and the sender stops
   encoding and uploading the rest.
-- **Keyframe requests:** switching a receiver up needs a keyframe from the sender (a PLI/FIR
-  request). Many receivers switching at once would storm the sender, so the SFU combines
-  requests per sender and rate-limits them (for example at most one per second).
+- **Keyframe requests:** switching a receiver to another simulcast layer, up or down, needs a
+  keyframe on that layer (a PLI/FIR request to the sender), because each layer is a separate
+  encoding; with SVC, dropping layers needs none. Many receivers switching at once would storm
+  the sender, so the SFU combines requests per sender and rate-limits them (for example at most
+  one per second).
 - **Audio first:** audio is small and matters most; under congestion, drop video layers before
   audio, and protect audio with forward error correction.
 - **Active speaker:** the SFU tracks audio levels and forwards only the top few speakers' audio
@@ -111,7 +113,7 @@ who are promoted to speak are moved into the SFU path.
 
 | Failure | What happens |
 |---|---|
-| SFU crash | Signaling detects it through SFU health checks, or the client sees ICE disconnected or no media for 2-3 s (ICE consent expiry alone takes ~30 s). The new SFU has a new DTLS certificate, so an ICE restart is not enough: the client sets up a fresh connection (new offer/answer and DTLS handshake). Subscriptions are rebuilt from meeting state in signaling, and keyframe requests are rate-limited. A few seconds of freeze. |
+| SFU crash | Signaling detects it through SFU health checks, or the client sees ICE disconnected or no media for 2-3 s (ICE consent expiry alone takes ~30 s). The new SFU has a new DTLS certificate, so an ICE restart is not enough: the client sets up a fresh connection (new offer/answer and DTLS handshake). Subscriptions and cascade links to other regions' SFUs are rebuilt from meeting state in signaling, and keyframe requests are rate-limited. A few seconds of freeze. |
 | Packet loss | NACK retransmission for video, FEC for audio, lower layers chosen |
 | Region overload | Signaling routes new meetings to the next region; latency rises but meetings start |
 | Signaling outage | Ongoing media continues (it does not pass through signaling); joins fail and in-meeting chat pauses until it recovers |
@@ -125,8 +127,10 @@ who are promoted to speak are moved into the SFU path.
 - **End-to-end encryption:** clients encrypt frames with keys the server never sees (for example
   with SFrame), so the SFU forwards ciphertext using unencrypted headers. It cannot read the codec
   payload, so layer switching needs layer information in an RTP header extension (for example
-  the AV1 Dependency Descriptor). Keys rotate whenever someone joins or leaves (for example with
-  MLS). Cloud recording, live transcription and phone dial-in no longer work in that mode; say so.
+  the AV1 Dependency Descriptor), and active-speaker selection needs the audio-level header
+  extension (RFC 6464). Keys rotate whenever someone joins or leaves (for example with MLS).
+  Cloud recording, live transcription, phone dial-in and composed webinar streaming no longer
+  work in that mode; say so.
 - Recording needs a visible indicator and consent; recordings are access-controlled with retention.
 
 ---

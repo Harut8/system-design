@@ -30,9 +30,10 @@ GET /suggest?q=new%20yo&lang=en&country=US&limit=10
 
 Browsers keep a response 60 s. The CDN keeps 1-3 character prefixes for 5 minutes and passes
 longer ones through (`s-maxage=0`), since they repeat less across users. A CDN purge cannot reach
-browser caches, so the browser TTL stays short. Client side: debounce (~50-100 ms), cancel
-in-flight requests when a new keystroke arrives, and cache responses (and their `next` lists) in
-the browser by prefix.
+browser caches, so the browser TTL stays short. The CDN strips the `Cookie` header before the
+origin and never caches a response carrying `Set-Cookie`, so a session cookie cannot be cached and
+served to other users. Client side: debounce (~50-100 ms), cancel in-flight requests when a new keystroke arrives, and cache responses (and their `next` lists) in
+the browser by prefix, for the same 60 s.
 
 ---
 
@@ -81,6 +82,9 @@ prefixes that get traffic, and a compressed radix trie for the long tail of deep
    entries, so use partial top-K combiners on the map side before the shuffle.
 4. Write immutable index files per shard, with a version number. Ship to serving nodes, which
    load the new version and swap atomically. Rolling back = loading the previous version.
+   Shard boundaries belong to the version: the router moves to version N+1's range map only once
+   every N+1 range has loaded replicas, and moves back with a rollback, so a prefix is never sent
+   to a node that does not hold it.
 
 ### 5.2 Serving
 
@@ -97,15 +101,20 @@ prefixes that get traffic, and a compressed radix trie for the long tail of deep
 The daily index cannot react to breaking news. A stream job counts queries over the last
 15-60 minutes and keeps a small overlay of terms whose current rate is far above their baseline.
 The serving layer merges the overlay into the base list (bounded number of slots, for example 2 of
-10). Trending terms still go through safety filtering, with stricter thresholds because they are new.
+10, dropping duplicates of base entries). Trending terms still go through safety filtering, with
+stricter thresholds because they are new.
 Bots can pump a term into trending, so the stream counts **distinct users, IPs and ASNs**, not raw
 queries, and applies the same distinct-user floor as the daily build.
 
 ### 5.4 Safety and personalization
 
 - Blocklists and a classifier at build time; a **serve-time kill switch** list pushed to all nodes
-  within minutes to remove a bad suggestion everywhere, plus CDN purge (browser copies expire within
-  60 s). Each node stores 15-20 candidates per prefix and trims to 10 after filtering, so a removal
+  within minutes to remove a bad suggestion everywhere, plus a CDN purge of every cached 1-3
+  character prefix of the phrase (browser copies expire within 60 s). Nodes pull the full list
+  before taking traffic, so one that missed a push does not serve the phrase. The list lives
+  outside index versions and every entry joins the build blocklist, so a rebuild or a rollback to
+  an older version cannot bring the phrase back. Each node stores 15-20 candidates per prefix and
+  trims to 10 after filtering, so a removal
   does not leave a short list.
 - Personalization: the shared endpoint stays cookieless and cacheable. The client merges the user's
   recent searches itself, or calls a separate `private, no-store` endpoint backed by a per-user

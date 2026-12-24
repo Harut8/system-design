@@ -74,8 +74,9 @@ The classic structure (from the Mercator crawler) has two layers:
 - **Back queues by host.** A router moves URLs from front queues into per-host back queues. Each
   host has a "next allowed fetch time" in a heap. A fetcher pops the host whose time has come,
   takes one URL (or a small batch over a kept-alive connection), and the host's next time is set
-  to now + crawl delay. A fetcher holding a batch **paces it at the crawl delay**; it never fires
-  the batch back-to-back.
+  to now + crawl delay. A fetcher holding a batch **paces it at the crawl delay**, with one
+  request in flight per host and the delay counted from the end of the previous response; it
+  never fires the batch back-to-back, and a slow server is never sent overlapping requests.
 
 This guarantees politeness (one host is never hammered) while high-priority URLs still go first
 within the hosts that are ready.
@@ -85,15 +86,18 @@ nodes. All URLs of a host live on one node, so its politeness is enforced locall
 coordination. Fetchers lease **a host** (with a batch of its URLs) from frontier nodes; while the
 lease is held no other fetcher gets that host. The lease is at least batch size × crawl delay +
 timeouts, renewed by heartbeat, so a slow fetcher does not lose it and cause parallel fetches. A
-lease that expires returns the URLs to the queue; results commit with the lease's fencing token,
-so a late write from the old holder is rejected.
+fetcher that cannot renew stops sending requests before its lease runs out (it times the lease
+from when it asked), so an expired lease never overlaps the next holder's fetches. A lease that
+expires returns the URLs to the queue; results commit with the lease's fencing token, so a late
+write from the old holder is rejected.
 
 Shared hosting puts thousands of hosts behind one IP, so politeness per host is not enough: also
 limit requests per **resolved IP**. That limit cannot be enforced on the frontier node: hosts
 behind one IP hash to different nodes, and the IP is known only after DNS. So the fetcher checks
-a shared limiter keyed by IP (a "next allowed time" per IP) after resolving and before
-connecting; if the IP is not ready, it waits or returns the URL to its host queue. (Alternative:
-route fetches to fetchers by IP hash.) Per-host politeness stays local to the frontier node.
+a shared limiter keyed by IP (a "next allowed time" per IP) after resolving and before every
+request, not just every new connection (keep-alive must not skip it); if the IP is not ready,
+it waits or returns the URL to its host queue. (Alternative: route fetches to fetchers by IP
+hash.) Per-host politeness stays local to the frontier node.
 
 ### 3.2 Deduplication
 
@@ -104,7 +108,9 @@ route fetches to fetchers by IP hash.) Per-host politeness stays local to the fr
 - **Seen-URL set:** an exact store (key-value, partitioned like the frontier) with a Bloom filter
   in front. A Bloom **negative** means definitely new: skip the exact lookup. A Bloom **positive**
   may be false, so confirm it in the exact store. New URLs need no disk read (only the insert), and none are
-  wrongly skipped; only a Bloom-only design (no exact store) loses URLs to false positives.
+  wrongly skipped; only a Bloom-only design (no exact store) loses URLs to false positives. After
+  a restart the Bloom filter is rebuilt from (or checkpointed with) the exact store: a filter that
+  missed inserts would call seen URLs "definitely new" and crawl them twice.
 - **Content dedup:** an exact hash catches identical pages; **SimHash** (a 64-bit fingerprint
   where similar documents differ in few bits) catches near-duplicates such as the same article
   with different ads. Index fingerprints so "within 3 bits" lookups are fast.
@@ -127,7 +133,10 @@ route fetches to fetchers by IP hash.) Per-host politeness stays local to the fr
 
   `Crawl-delay` is not in RFC 9309 (Google ignores it); we honor it, per the requirements.
 - Fetchers are asynchronous (thousands of concurrent requests per node), with per-request
-  timeouts, size limits and a cap on redirects.
+  timeouts, size limits and a cap on redirects. A redirect to another host is not followed
+  inline: its target goes through normalization, dedup and the frontier like any new URL, so it
+  gets that host's robots.txt check and politeness. Same-host redirects are followed within the
+  lease, after a robots check of the new path.
 - Identify the crawler with a clear User-Agent and a page explaining it; publish IP ranges so
   sites can verify it.
 
@@ -147,7 +156,7 @@ route fetches to fetchers by IP hash.) Per-host politeness stays local to the fr
 | Failure | What happens |
 |---|---|
 | Fetcher node dies | Its leased URLs return to the frontier when leases expire |
-| Frontier node dies | Frontier state is persisted (queues on disk or in a replicated log) and recovered; at most the last checkpoint interval is replayed. Replayed inserts are already in the seen-set, so replay bypasses the seen-check (or the seen-set and frontier are checkpointed from the same log); otherwise those URLs are lost |
+| Frontier node dies | Frontier state is persisted (queues on disk or in a replicated log) and recovered; at most the last checkpoint interval is replayed. Replayed inserts are already in the seen-set, so replay bypasses the seen-check (or the seen-set and frontier are checkpointed from the same log); otherwise those URLs are lost. Leases granted after the checkpoint are unknown, so the recovered node grants none until the maximum lease time has passed (old holders stop when renewals fail) and issues fencing tokens from a new epoch |
 | A site is slow or erroring | Back off that host exponentially (honor `Retry-After` on 429 and 503); mark it unhealthy; do not let it occupy fetcher connections |
 | Parser crash on bad HTML | Parsers are sandboxed and stateless; the page is marked failed and skipped |
 
@@ -157,7 +166,8 @@ route fetches to fetchers by IP hash.) Per-host politeness stays local to the fr
 
 - Block fetches to private and internal IP ranges and to cloud metadata addresses after DNS
   resolution (a public hostname can resolve to an internal address). Connect to the IP that was
-  checked, not the hostname again (DNS rebinding); re-check every redirect hop; cover IPv6
+  checked, not the hostname again (DNS rebinding); re-check every redirect hop and allow only
+  `http` and `https` on each; cover IPv6
   (`::ffff:`-mapped IPv4, `fc00::/7`, `fe80::/10`) and decimal or octal IP literals.
 - Limit decompressed size to stop compression bombs.
 - Honor opt-out signals and removal requests; keep a suppression list that the frontier checks.

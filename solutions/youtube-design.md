@@ -27,7 +27,7 @@ POST /videos                         {title, description, visibility} → {video
 PUT  {upload_url}                    Content-Range chunks → 308 + Range: bytes=0-{last durably stored} until complete
 PUT  {upload_url}  (empty body)      Content-Range: bytes */{total} → 308 + Range header = bytes durably stored so far
 GET  /videos/{id}                    metadata + status: processing | ready | failed
-GET  /videos/{id}/manifest.m3u8      HLS master playlist (or DASH .mpd); signed for private videos
+GET  /videos/{id}/manifest.m3u8      HLS master playlist (or DASH .mpd) + segment token, after a visibility check
 GET  <cdn>/v/{id}/{rendition}/{encode_version}/{segment}.m4s   media segments
 POST /videos/{id}/views              view beacon from the player (batched)
 ```
@@ -42,7 +42,8 @@ renditions   (video_id, rendition) PK, codec, resolution, bitrate, encode_versio
 jobs         (job_id PK, video_id, stage, chunk_index?, status, attempts, worker, lease_until)
 originals    object storage: originals/{video_id}             (never deleted while the video exists)
 segments     object storage: v/{video_id}/{rendition}/{encode_version}/{n}.m4s + playlists
-             (a re-encode writes a new encode_version, so a path never changes content)
+             (a re-encode writes a new encode_version, so a path never changes content; the old
+             version is deleted only after the longest token lifetime, so players mid-playback finish)
 view_counts  (video_id) → count, updated by a stream job
 ```
 
@@ -78,11 +79,12 @@ view_counts  (video_id) → count, updated by a stream job
   with `Content-Range: bytes */{total}`, gets `308` with a `Range` header saying what the server
   has (tus does the same with `HEAD` and `Upload-Offset`), and continues from there.
 - Behind the session, S3 multipart upload stores the file. It allows at most 10,000 parts, so a
-  256 GB file needs parts of at least 256 GB / 10,000 ≈ 26 MB: the upload service buffers client
-  chunks into parts of 32 MB or more. The `Range` in each `308` covers only bytes in parts that
-  storage has completed, not bytes still in the service's buffer, so a crash of the upload service
-  loses nothing it reported; the client always continues from the reported `Range`, even if that
-  is behind what it sent. (Alternative: stage each client chunk durably first, then report it.)
+  256 GB file needs parts of at least 256 GB / 10,000 ≈ 26 MB: the session tells the client to send
+  chunks that are a multiple of 32 MB (only the last may be shorter), and each chunk is stored as
+  whole parts. The `Range` in each `308` covers only bytes in parts that storage has completed, so
+  a crash of the upload service loses nothing it reported; the client always continues from the
+  reported `Range`, even if that is behind what it sent. (Smaller chunks would sit in a buffer the
+  `Range` never covers, and a client that rewinds to the `Range` would resend them forever.)
 - Bytes go through a thin upload service straight to storage; API servers handle only metadata.
 - On completion, storage emits an event that starts processing.
 
@@ -95,8 +97,9 @@ view_counts  (video_id) → count, updated by a stream job
   drops the frames before the boundary; each chunk then encodes independently and starts with an
   IDR frame.
 - **Encode** chunks in parallel across many workers into a **bitrate ladder**, for example 144p,
-  240p, 360p, 480p, 720p, 1080p, 1440p, 4K, each at a target bitrate. A 2-hour video split into
-  2,000 chunks finishes in minutes instead of hours.
+  240p, 360p, 480p, 720p, 1080p, 1440p, 4K, each at a target bitrate. A 2-hour video is 450
+  chunks of 16 s; across 8 renditions that is 3,600 parallel jobs, which finish in minutes instead
+  of hours.
 - **Align keyframes:** every rendition uses the same fixed GOP, with an IDR frame at each segment
   boundary, so segment n starts at the same time in every rendition and the player can switch
   between them. Audio is encoded once, as one stream for the whole video, not per chunk: chunked
@@ -111,8 +114,10 @@ view_counts  (video_id) → count, updated by a stream job
   minutes; higher renditions appear as they finish.
 - The orchestrator is a DAG engine with leased jobs and retries (see the
   [job scheduler](job-scheduler-postgres-deep-dive.md) and
-  [DAG orchestration](dag-pipeline-orchestration-design.md) designs). Encoding workers run in
-  sandboxes because decoders parse untrusted files.
+  [DAG orchestration](dag-pipeline-orchestration-design.md) designs). Segments are written
+  create-only (`If-None-Match: *`), so a worker that lost its lease but still runs cannot overwrite
+  a segment that is already written and maybe cached; a `412` counts as written. Encoding workers
+  run in sandboxes because decoders parse untrusted files.
 
 ### 5.3 Adaptive bitrate streaming and the CDN
 
@@ -127,18 +132,24 @@ view_counts  (video_id) → count, updated by a stream job
 - **Pre-warming:** for a big creator's release, push the first segments of the popular renditions
   to edges before publish. **Request coalescing** at the edge makes 10,000 simultaneous misses for
   one segment turn into one origin fetch.
-- Private and unlisted videos use a **token for the video's path prefix** (or a signed cookie),
-  checked at the edge and left out of the cache key, so one cached copy serves every authorized
-  viewer. The token comes with the manifest; the player refreshes the manifest to get a new token
-  before expiry, so a two-hour playback does not break. Per-segment URLs with short expiry would
-  break long playback and, if the token were in the cache key, make every viewer a cache miss.
-- When a video turns private, is taken down, gets a copyright claim or is deleted, purge its path
-  prefix from the CDN; otherwise cached segments stay reachable until their TTL.
+- Every segment request carries a **token for the video's path prefix** (or a signed cookie),
+  public videos included, checked at the edge on hits and misses alike and left out of the cache
+  key, so one cached copy serves every authorized viewer. The API issues a token (valid a few
+  hours) only after checking visibility, with the manifest; the player fetches a fresh token before
+  expiry and keeps the playlists it started with, so a two-hour playback does not break, even
+  across a re-encode. Per-segment URLs with short expiry would break long playback and, if the
+  token were in the cache key, make every viewer a cache miss. Without a token on public segments, the edge could not tell a video that just turned private from a public
+  one, and a cache miss would refetch it from origin for anyone holding an old manifest.
+- When a video turns private, is taken down, gets a copyright block or is deleted, the API stops
+  issuing tokens for it and pushes `(video_id, changed_at)` to a revocation list at every edge,
+  which rejects tokens issued before that time (entries expire after the token lifetime, so the
+  list stays small). Then purge its path prefix from the CDN so the cached bytes go too.
 
 ### 5.4 View counts
 
-Player beacons go to Kafka; a stream job validates views (minimum watch time, bot filters),
-deduplicates per session, and updates counts with batched increments, the same pattern as the
+Player beacons go to Kafka; a stream job validates views (the beacon must name a playback
+session the API issued with a token, minimum watch time, bot filters), deduplicates per session,
+and updates counts with batched increments, the same pattern as the
 [distributed counter](distributed-counter-design.md). Displayed counts can lag a little; large
 sudden jumps are held for fraud review.
 
@@ -162,8 +173,9 @@ sudden jumps are held for fraud review.
 - Fingerprint audio and video on upload and match against a reference database; block, monetize
   for the owner, or track per the rights holder's policy.
 - Safety classifiers on frames and audio before or shortly after publish; human review queues.
-- Private videos: path-prefix tokens or signed cookies checked at the edge, CDN purge on any
-  visibility change, no public listing, owner-only metadata.
+- Private videos: path-prefix tokens or signed cookies on every segment, checked at the edge; on
+  any change that stops a viewer, a revocation list entry plus a CDN purge; no public listing,
+  owner-only metadata.
 
 ---
 
@@ -172,7 +184,7 @@ sudden jumps are held for fraud review.
 | Phase | Build | Signal to move on |
 |---|---|---|
 | MVP | Upload to object storage, one encoding job per video into 3 H.264 renditions, HLS via a CDN | Long videos take hours to process |
-| Growth | Resumable uploads, chunked parallel encoding, full ladder, view counter stream, path-prefix tokens or signed cookies for private videos | Storage and egress bills dominate |
+| Growth | Resumable uploads, chunked parallel encoding, full ladder, view counter stream, path-prefix tokens or signed cookies on segments | Storage and egress bills dominate |
 | Scale | Per-title encoding, AV1/VP9 for popular videos, cold-tier originals, CDN pre-warming, ISP caches | |
 
 ---

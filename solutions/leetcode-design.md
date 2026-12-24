@@ -37,7 +37,7 @@ GET  /contests/{id}/leaderboard?page=
 problems     (problem_id, slug, statement, limits per language, test_set_version)
 tests        object storage: tests/{problem_id}/{version}/{n}.in, .out  (only runners can read)
 submissions  (submission_id PK, user_id, problem_id, contest_id?, lang, code_ref, status, verdict,
-              runtime_ms, memory_kb, created_at)
+              runtime_ms, memory_kb, lease_token, created_at)   created_at = received time
 contest_scores Redis sorted set per contest + durable table (user, solved, penalty, last_accepted_at)
 ```
 
@@ -80,7 +80,9 @@ only; for Firecracker, no virtio-net device at all), read-only base image per la
 
 - **CPU time** (measured, not wall clock) and a wall-clock backstop,
 - **memory** (cgroup memory limit; OOM is a memory-limit verdict),
-- **process count** (cgroup pids limit stops fork bombs),
+- **process count** (cgroup pids limit stops fork bombs; set inside the sandbox, since gVisor's
+  Sentry and a microVM's guest kernel run their own cgroups and a host cgroup sees only the
+  sandbox as a whole),
 - **output size** and file size.
 
 **Compile is untrusted too** (macros, template bombs, huge outputs): it runs inside the sandbox
@@ -103,7 +105,8 @@ solutions.
 
 - A priority queue (or separate queues): contest submissions first, then normal submissions,
   then "Run" requests (which only use sample tests and can be capped per user).
-- Jobs are leased; a worker that dies loses its lease and the job is retried. The retry is safe
+- Jobs are leased, and the worker renews the lease while judging (a slow job with 80 tests can run
+  well past a fixed lease). A worker that dies loses its lease and the job is retried. The retry is safe
   because the verdict write is idempotent: a conditional update keyed by `submission_id` and the
   lease token, so a late write from the old worker is rejected. After two worker crashes on the
   same job, mark it "internal error" (it may be what kills workers).
@@ -133,7 +136,10 @@ time:
   is judged after it.
 - Per user and problem, only the first accepted counts, plus penalty for the wrong submissions
   received before it; compile errors do not count.
-- Processing is idempotent (keyed by `submission_id`), so a re-delivered verdict changes nothing. The durable table is the source of truth; the sorted set is rebuilt if lost. See the
+- Processing is idempotent, keyed by `submission_id` and the verdict's lease token: a re-delivered
+  verdict changes nothing, while a rejudge's new verdict is applied. The scorer recomputes the
+  user's row for that problem from all their verdicts in received order, so a late wrong answer
+  received before the accepted one still adds penalty. The durable table is the source of truth; the sorted set is rebuilt if lost. See the
 [leaderboard design](leaderboard-design.md) for ranks and ties.
 
 ---
@@ -153,7 +159,8 @@ time:
 ## 7. Cheating and privacy
 
 - Plagiarism: compare normalized token streams or AST fingerprints between contest submissions
-  (similar to MOSS); flag pairs above a threshold for review.
+  (similar to MOSS); flag pairs above a threshold for review. Index the fingerprints per problem
+  and compare only pairs that share many: all pairs of 100K solutions is ~5·10^9.
 - Rate limits on submissions per user per problem.
 - Code is private to the author (and to reviewers in plagiarism cases); logs store verdicts and
   metrics, not code.

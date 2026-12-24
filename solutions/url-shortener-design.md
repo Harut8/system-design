@@ -23,7 +23,7 @@ touches the database.
 ```text
 POST /links          {long_url, custom_alias?, expires_at?}  (auth or anonymous with rate limit)
                      → 201 {short_url, code}
-GET  /{code}         → 302 Location: long_url   | 404 | 410 (expired or disabled)
+GET  /{code}         → 302 Location: long_url   | 404 | 410 (expired, disabled or deleted)
 GET  /links/{code}/stats?from=&to=                       owner only
 DELETE /links/{code}                                     owner only
 ```
@@ -40,7 +40,7 @@ the status code matters less than `Cache-Control`.
 ## 3. Data model
 
 ```text
-links  (code PK, long_url, owner_id?, created_at, expires_at?, status: active | disabled)
+links  (code PK, long_url, owner_id?, created_at, expires_at?, status: active | disabled | deleted)
        key-value access by code only → DynamoDB/Cassandra or Postgres sharded by code
 owner_links (owner_id, created_at, code)        secondary index for "my links"
 click_counts (code, day) → count                OLAP or wide-column, written by the stream job
@@ -73,16 +73,18 @@ click_counts (code, day) → count                OLAP or wide-column, written b
 | Random 7 chars + insert-if-absent | Generate, `INSERT ... IF NOT EXISTS` | Unguessable | Retry on collision: about 5% of inserts by year 5 (180B of 3.5T used); use 8 characters if random |
 
 **Choice: counter with block allocation, optionally obfuscated.** An ID allocator (a row in a
-database or a key in etcd) hands each app server a block of about 1M IDs and the server fetches
-the next block when half is used. At ~150 creates/s per server a block lasts about 2 hours (a
-10,000-ID block would last about a minute). Servers encode IDs locally with no coordination per
+database or a key in etcd, advanced with a conditional write and committed before the block is
+handed out, so a failover never hands out the same block twice) hands each app server a block of
+about 1M IDs and the server fetches the next block when half is used. At ~150 creates/s per
+server a block lasts about 2 hours (a 10,000-ID block would last about a minute). Servers encode IDs locally with no coordination per
 request, and a crashed server only wastes its unused block, negligible against 3.5T. If codes must
 be unguessable, pass the ID through a format-preserving permutation (a small block cipher over the
 62⁷ space) before encoding, so codes are unique and look random.
 
 Custom aliases go through the same table. Generated codes can land anywhere in the 7-character
 space, so a custom alias must be at least 8 characters or contain `-`, which generated codes never
-do. Every insert, generated or custom, is conditional; a taken alias returns 409.
+do. Aliases use letters, digits and `-` only, so none can shadow a path like `/favicon.ico`.
+Every insert, generated or custom, is conditional; a taken alias returns 409.
 
 ### 5.2 The redirect path
 
@@ -94,6 +96,11 @@ do. Every insert, generated or custom, is conditional; a taken alias returns 409
   not keep returning 404. 404s are not cached at the CDN (`Cache-Control: no-store`, or at most
   `s-maxage=5`), so creates need no CDN purge: purging on every create (~3K/s at peak) would
   exceed many CDNs' purge rate limits. Purges are kept for rare events like takedowns.
+- Disabling or deleting a link updates the store, then deletes the Redis key, then (for takedowns)
+  purges the CDN; in that order, because a purge before the Redis delete would refill the CDN from
+  a Redis entry that still says active. Positive Redis entries also carry a TTL of a few minutes,
+  so a cache fill that read the store just before the change heals on its own. Owner deletes
+  reach the CDN within its TTL.
 - **Store last:** a key-value lookup by primary key, single-digit milliseconds.
 - Expiry is checked on read (410). A background job later replaces expired and deleted rows with a
   tombstone (code, status) and drops the long URL; a code is never reused, so nobody can re-register
@@ -102,10 +109,10 @@ do. Every insert, generated or custom, is conditional; a taken alias returns 409
 ### 5.3 Counting clicks
 
 The redirect writes nothing synchronously. Every redirect passes through the CDN, cache hit or
-miss, so CDN logs are the single source of clicks: they are streamed to Kafka as click events
-(code, timestamp, coarse country, referrer domain, request id). Counting origin events as well
-would count every cache miss twice; if the redirect service also emits events, the stream job
-dedupes on the CDN's request id. A stream job aggregates per `(code, day)` and upserts counts.
+miss, so CDN logs of 302 responses (not 404s or 410s) are the single source of clicks: they are
+streamed to Kafka as click events (code, timestamp, coarse country, referrer domain, request id).
+Counting origin events as well would count every cache miss twice; if the redirect service also
+emits events, the stream job dedupes on the CDN's request id. A stream job aggregates per `(code, day)` and upserts counts.
 See the [ad click aggregator](ad-click-aggregator-design.md) for exact counting if counts are billed.
 
 ---

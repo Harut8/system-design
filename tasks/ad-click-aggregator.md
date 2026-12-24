@@ -60,7 +60,7 @@ Ad serving and auctions, impression tracking (same pattern, larger volume), frau
 1. Mobile clients send clicks up to 30 minutes late after being offline. *(Event-time windows with allowed lateness; late updates rewrite the window's row; very late events go to the batch path.)*
 2. One Super Bowl ad gets 20% of all clicks. *(Salt the key into N sub-keys, pre-aggregate, then combine.)*
 3. The stream job crashes and replays the last 10 minutes from Kafka. *(Checkpointed state plus idempotent upserts keyed by ad and window, so replays overwrite rather than add.)*
-4. Finance asks why the dashboard said 1,002,310 and the invoice says 1,001,977. *(Fast path vs reconciled batch path; billing uses the reconciled number; the difference is dedup and fraud filtering.)*
+4. Finance asks why the dashboard said 1,002,310 and the invoice says 1,001,977. *(Fast path vs reconciled batch path; billing uses the reconciled number; the difference is late fraud decisions and duplicates or very late clicks the stream missed.)*
 5. A bug double-counted clicks for 2 hours yesterday. *(Raw events are immutable in object storage; recompute those windows and overwrite.)*
 
 **Must answer (security, privacy, operations):**

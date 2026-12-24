@@ -25,11 +25,17 @@ has full chapters; this page is the 45-minute version.
   suits short-lived jobs and crossing network boundaries. Run a full Prometheus (not agent mode,
   which cannot evaluate rules) in each cluster: it scrapes locally, evaluates that cluster's critical
   alert rules, and **remote-writes** to the central store: pull at the edge, push to the center.
+  Run it as an identical **pair** so one crash does not stop the cluster's paging; the distributors'
+  HA tracker keeps samples from one replica per cluster, and alerts drop the replica label so
+  Alertmanager sees one alert, not two.
 - **Distributors** receive writes, validate them, enforce per-tenant limits (samples/s, series
   count, label length), and shard by **series id** (hash of the metric name and labels) to
-  **ingesters**, replicating each series to 3 ingesters.
+  **ingesters**, replicating each series to 3 ingesters in different zones (a write succeeds on 2 of 3).
 - Ingesters keep recent data (~2 hours) in an in-memory **head block** with a write-ahead log,
-  then cut immutable compressed blocks and upload them to object storage.
+  then cut immutable compressed blocks and upload them to object storage. They keep serving the
+  last ~13 h after upload, overlapping the store gateways, so a block the gateways have not loaded
+  yet is not a gap in queries or rule results; the compactor deletes merged source blocks only after
+  a delay for the same reason.
 
 ---
 
@@ -37,14 +43,16 @@ has full chapters; this page is the 45-minute version.
 
 ```text
  head (memory + WAL, last ~2 h) ──▶ 2 h blocks (chunks + label index) ──▶ object storage
-                                     compactor merges into 12 h / 24 h blocks, dedups replicas,
-                                     writes downsampled 5 m and 1 h blocks for long ranges (Thanos-style)
+                                     compactor merges into larger blocks (Thanos: 8 h, 2 d, 14 d), dedups
+                                     replicas, writes 5 m blocks from ≥ 2 d blocks and 1 h from 14 d blocks
 ```
 
 - **Chunks:** per series, ~120 samples compressed together.
 - **Label index:** an inverted index from `label=value` to series ids (posting lists). A query
   intersects posting lists to find series, then reads their chunks for the time range.
-- **Downsampling:** Thanos writes 5 m blocks for data older than 40 h and 1 h blocks after 10 days.
+- **Downsampling:** Thanos writes 5 m blocks for data older than 40 h and 1 h blocks after 10 days,
+  but only from blocks spanning at least 40 h and 10 days, so compaction must reach those sizes
+  (with 24 h maximum blocks nothing is ever downsampled).
   Each window stores count, sum, min, max and a counter aggregate, so `rate()`, `avg` and `max` stay
   correct. Mimir and Cortex do not downsample; they rely on query splitting and caching instead.
 - **Retention:** delete whole blocks past retention; keep downsampled blocks longer.
@@ -87,6 +95,9 @@ the head block. Symptoms: ingesters run out of memory, queries slow down, cost e
 Controls:
 - Per-tenant limits on active series and on series per metric, enforced at the distributor (reject
   with a clear error).
+- A per-scrape `sample_limit` in the per-cluster Prometheus: a target that explodes fails its scrape
+  (`up == 0`, which alerts) instead of running out of memory in the Prometheus that evaluates that
+  cluster's critical rules. Distributor limits alone come too late for that.
 - Drop or rewrite high-cardinality labels in the per-cluster Prometheus (relabeling); normalize paths
   (`/users/123` → `/users/:id`).
 - Cardinality dashboards per team, so owners see what they cost.
@@ -111,16 +122,19 @@ Controls:
   pool, separate from ad hoc queries) handles only cross-cluster rules.
 - **Missing data:** when ingest stops, `rate()` returns nothing and alerts resolve silently. Pair
   each critical rule with an `absent()` or `up == 0` alert, and evaluate central rules with a small
-  delay (for example 1 minute) so late remote-write samples are not missed.
+  delay (for example 1 minute) so late remote-write samples are not missed. That delay puts central
+  rules outside the 2-minute target, one more reason paging rules run locally.
 - **Latency budget for the 2-minute target:** scrape 15 s + remote-write lag + evaluation 60 s +
   `group_wait` 30 s (the default) ≈ 105 s, so `for: 1m` misses it. Paging rules use 30 s
   evaluation, `for:` ≤ 30 s and `group_wait` 10 s (local evaluation also removes the remote-write lag).
-- Alertmanager runs as a small cluster (gossip for dedup) and routes, groups and silences alerts.
+- Alertmanager runs as a small cluster (gossip for dedup) across zones, outside the central
+  store's failure domain, and routes, groups and silences alerts.
   Every rule evaluator sends to **all** Alertmanager replicas, not through a load balancer; gossip
   dedups.
 - **Who watches the watcher:** an independent monitor outside the platform checks the platform
-  itself, and a "dead man's switch" alert that always fires should arrive at an external service;
-  if it stops arriving, the alerting path is broken.
+  itself, and every rule evaluator (each cluster's Prometheus pair and the central ruler) sends a
+  "dead man's switch" alert that always fires to an external service; if one stops arriving, that
+  evaluator or the alerting path is broken.
 
 ### 5.4 Logs
 

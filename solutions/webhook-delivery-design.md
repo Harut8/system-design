@@ -23,9 +23,11 @@ retry patiently, isolate every endpoint, and treat customer URLs as hostile inpu
 
 ```text
 POST /webhook_endpoints        {url, events: ["payment.succeeded", ...]} → {id, secret}
-POST /webhook_endpoints/{id}/rotate_secret   → new secret; old one valid for 24 h
+POST /webhook_endpoints/{id}/rotate_secret   {expire_old_in: "24h" | "0"} → new secret
+                                             (0 = revoke at once, for a leaked secret)
 GET  /webhook_endpoints/{id}/deliveries?status=failed&cursor=
-POST /events/{event_id}/redeliver            {endpoint_id}
+POST /events/{event_id}/redeliver            {endpoint_id}   (must belong to the event's account;
+                                                              within the 30-day event retention)
 
 Delivered request:
 POST <customer url>
@@ -45,7 +47,7 @@ timestamps older than a few minutes (replay protection), and deduplicate by `Web
 ## 3. Data model
 
 ```text
-endpoints    (endpoint_id PK, account_id, url, event_types, secrets[], status: active | disabled, failure_since)
+endpoints    (endpoint_id PK, account_id, url, event_types, secrets[] (each with expires_at), status: active | disabled, failure_since)
 events       (event_id PK, account_id, type, payload_ref, created_at)        retained 30 days
 deliveries   (event_id, endpoint_id) PK → worker_shard, status, attempts, next_attempt_at, last_status_code, last_error
                index (worker_shard, next_attempt_at)     pickup of due rows; worker_shard = hash(endpoint_id) mod N
@@ -83,7 +85,10 @@ attempt_log  (event_id, endpoint_id, attempt_no) → ts, status_code, latency, r
 
 The event is written to an **outbox table in the same transaction** as the business change (the
 payment row). A relay reads the outbox (change data capture or polling) and publishes to Kafka,
-then marks rows sent. If anything crashes, the event is still in the outbox. Delivery itself is
+then marks rows sent. If anything crashes, the event is still in the outbox. A crash between
+publish and mark republishes the event, so `event_id` is assigned in the outbox row (never by the
+relay) and fan-out inserts `deliveries` rows insert-if-absent on `(event_id, endpoint_id)`; a
+replayed event or fan-out batch then creates no second delivery. Delivery itself is
 at-least-once, so the `Webhook-Id` lets customers deduplicate.
 
 ### 5.2 Retries and isolation
@@ -95,14 +100,21 @@ at-least-once, so the `Webhook-Id` lets customers deduplicate.
   endpoint would let a slow endpoint block its partition neighbours. Instead, "per-endpoint
   queues" are rows in the DB-backed delay queue. Workers own shards and pick up due rows through
   the (worker_shard, next_attempt_at) index, never by probing 1M endpoints; the (endpoint_id,
-  next_attempt_at) index serves per-endpoint caps and the customer UI. Each endpoint has a concurrency cap (for example 10 in-flight requests) and a rate limit, plus a cap
-  per destination host (many endpoints can share one server). A worker never waits on an endpoint:
+  next_attempt_at) index serves per-endpoint caps and the customer UI. A worker claims a due row
+  by moving its `next_attempt_at` forward by a lease (for example 60 s, well above the 10 s
+  timeout) in the same update; if the worker dies, the row simply comes due again. Each endpoint has a concurrency cap (for example 10 in-flight requests) and a rate limit, plus a cap
+  per destination host (many endpoints can share one server). An endpoint lives on one shard, so
+  its cap is local to one worker; endpoints on one host span shards, so the host cap is a shared
+  counter (for example in Redis). A worker never waits on an endpoint:
   at its cap or with its breaker open, the delivery is parked back in the delay queue. Short
   timeouts (10 s) and async I/O keep slow endpoints cheap; chronically slow endpoints are routed
   to a separate slow-lane worker pool.
 - **Circuit breaking per endpoint:** after a streak of failures, attempts slow down to probe
   occasionally rather than hammering a dead server.
 - **Auto-disable** after 3 days of failure, notify the customer, keep events for replay.
+- **Endpoint changed mid-retry:** each attempt reads the endpoint's current URL, secrets and
+  status rather than a copy in the delivery row. A deleted or disabled endpoint cancels its pending
+  deliveries instead of sending them.
 
 ### 5.3 Signatures and SSRF
 
@@ -117,8 +129,8 @@ at-least-once, so the `Webhook-Id` lets customers deduplicate.
   `fe80::/10` and multicast. Unwrap addresses that embed IPv4 (IPv4-mapped `::ffff:a.b.c.d`, NAT64
   `64:ff9b::/96`, 6to4 `2002::/16`) and check the inner address too, or refuse them. Parse decimal
   and octal IP forms before checking. Then **connect to the validated IP** (Host and SNI = the hostname) so a second
-  lookup cannot rebind to an internal address; the egress proxy enforces the check itself. Re-check
-  after redirects, or do not follow them.
+  lookup cannot rebind to an internal address; the egress proxy enforces the check itself. Do not
+  follow redirects: Standard Webhooks counts a 3xx as a failure, and a redirect would bypass the check.
 - Send from a dedicated egress proxy fleet in an isolated network with no route to internal
   services. The proxy hosts can still reach their own 169.254.169.254, so block it with a host
   firewall and require IMDSv2.

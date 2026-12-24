@@ -55,7 +55,7 @@ is an acceptable fallback.
                         │ Score API │─────────▶│ Anti-cheat│────────────▶│ Kafka: score_log     │
                         └───────────┘          └───────────┘             │ (keyed by player_id) │
                                                                          └───┬──────────────┬───┘
-                                       consumer: upsert best score if higher │              │ consumer: ZADD GT (best score) or ZADD of the encoded total
+                                       consumer: upsert best score if higher │              │ consumer: ZADD GT (best score); totals are ZADDed by the DB consumer
                                                                              ▼              ▼
                                                                      ┌───────────────┐    ┌──────────────────────────────────────┐
                                                                      │ scores DB     │    │ Redis (primary + replicas)           │
@@ -80,8 +80,10 @@ replays are safe.
 
 - Submit best score: `ZADD lb:alltime GT <score> <player>` (GT keeps the higher value, Redis 6.2+).
 - Running totals: `ZINCRBY` on a time-encoded score would add into the time bits and never refresh
-  the timestamp. With the tie encoding, compute the new total in the scores DB (or a Lua script that
-  keeps the raw total) and `ZADD` the freshly encoded value. `ZINCRBY` works only without the time encoding.
+  the timestamp. With the tie encoding, compute the new total in the scores DB and have that same
+  consumer `ZADD GT` the freshly encoded total after its commit (totals only grow, so replays are
+  harmless; a separate consumer reading the DB could read it before the commit and leave a stale
+  total), or keep the raw total in Redis with a Lua script. `ZINCRBY` works only without the time encoding.
 - Top 100: `ZREVRANGE lb:alltime 0 99 WITHSCORES` (since Redis 6.2 written `ZRANGE lb:alltime 0 99 REV WITHSCORES`;
   `ZREVRANGE` is deprecated but still works). Cache it for at most 500 ms, or invalidate the
   cache when a write beats the current 100th score.
@@ -99,8 +101,11 @@ higher shards plus their rank within their shard. Choose ranges so shards stay b
 score distribution) and move boundaries rarely. A player whose score moves across a boundary is
 removed from one shard and added to the next: two writes on two nodes, so ranks can be off by a
 few during the move. To find a player's shard, keep a player → shard map (or derive it from their
-current score in the DB). The sum across shards is not a point-in-time snapshot; for a leaderboard
-that is acceptable.
+current score in the DB). `GT` only compares within one shard, so a consumer must check the
+player's current best before writing: a replayed older, lower score would otherwise land in a lower
+shard as a second copy. To move a boundary, pause that board's consumer (results wait in the log),
+move the members in the range, update the ranges, then resume. The sum across shards is not a
+point-in-time snapshot; for a leaderboard that is acceptable.
 
 Sharding by player id would make every rank query a scatter-gather across all shards, which is
 why it is the wrong key here.
@@ -135,7 +140,7 @@ the database for rewards and history.
 
 | Failure | What happens |
 |---|---|
-| Redis primary fails | Replica promoted; a few seconds of `ZADD`s may be lost. Redis holds no log offset, so rewind the Redis consumer to a point safely before the failover and replay; `ZADD GT` makes the replay idempotent. A plain running-total replay would double-count, unless the total and its last applied offset are stored together in Redis, written atomically by a Lua script; otherwise rebuild that board from the scores table |
+| Redis primary fails | Replica promoted; a few seconds of `ZADD`s may be lost. Redis holds no log offset, so rewind the Redis consumer to a point safely before the failover and replay; `ZADD GT` makes the replay idempotent. Totals written by the DB consumer replay safely (each write is the committed total); totals kept in Redis by Lua must store their last applied offset with them, or the replay double-counts |
 | Total loss of a board | Rebuild from the approved rows of the scores table (bulk `ZADD` in pipelines; minutes for 100M) |
 | Score API overload | Queue results in Kafka; leaderboard lags but nothing is lost |
 | Hot read on top 100 | Served from a short-lived cache, not Redis |
@@ -148,8 +153,9 @@ the database for rewards and history.
 - Plausibility checks (score per minute, sudden jumps, impossible combinations); suspicious
   scores go to a quarantine set `lb:{board}:pending`, shown only in the player's own view, so they
   neither appear in the top 100 nor shift anyone's rank. In the scores DB they are held with
-  `status = pending` and do not touch the best score or total. After review they become `approved`,
-  update the best score and are `ZADD`ed to the public board. Rebuilds read only approved rows.
+  `status = pending` and do not touch the best score or total. An approval is appended to the score
+  log as its own event; the consumers then mark the row `approved`, update the best score and
+  `ZADD` it to the public board, so a replay after a failover does not lose it. Rebuilds read only approved rows.
 - Players can hide their name from public boards; boards show display names only.
 
 ---

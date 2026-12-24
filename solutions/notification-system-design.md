@@ -47,6 +47,8 @@ variable fails the call instead of failing later in the workers.
 preferences      (user_id, category, channel) → enabled; quiet_hours; timezone; locale
 consents         (user_id, channel, source, ts)                 proof of opt-in (email/SMS)
 devices          (user_id, device_id) → push_token, platform, last_seen, valid
+                                                 push_token unique: registering it for a new user
+                                                 (shared device) or logging out removes the old row
 templates        (template_id, version, locale) → title, body, allowed variables
 notifications    (notification_id PK, UNIQUE (team, idempotency_key), category, priority, status, counts)
 outbox           (id, notification_id, payload)        written in the same transaction; relayed to Kafka
@@ -117,8 +119,11 @@ roll up stats to `notifications`.
   than 5 minutes is useless).
 - **2FA failover** to the second SMS provider happens only after a timeout with no delivery
   receipt, and resends the **same code**, so a user who gets both messages still has a valid code.
+  The failover updates the same `deliveries` row's provider, rather than being a redelivery that
+  the `sent` row would skip.
 - Permanent errors update state: APNs/FCM invalid token (returned in the send response) → mark the
-  device invalid; email hard bounce or complaint → suppress the address; SMS STOP reply → disable
+  device invalid only if its `push_token` still equals the token sent (compare-and-set), so a token
+  the app refreshed meanwhile survives; email hard bounce or complaint → suppress the address; SMS STOP reply → disable
   SMS for that user.
 - **Tracking:** APNs and FCM send no delivery callbacks; "delivered" and "opened" for push come
   from acks in the app's client SDK. Email providers send webhooks for delivered, bounced and
@@ -133,16 +138,22 @@ roll up stats to `notifications`.
 - For "9 am local time", the scheduler creates one scheduled job per **IANA time zone** (for
   example `Europe/Berlin`), not per UTC offset, so DST and :30/:45 offsets come out right; jobs are
   fired by the [job scheduler](../solutions/job-scheduler-postgres-deep-dive.md). Each job resolves
-  the segment **at fire time**, so new users join and moved users land in their current zone.
+  the segment **at fire time**, so new users join and moved users land in their current zone; a
+  user who moves between two zone jobs is caught by the `deliveries` key, which is per
+  notification, not per job. A local time skipped by a DST jump fires at the next valid minute, and
+  a repeated one fires once.
 - Preferences and unsubscribes are checked **at send time** by the router, so a user who
-  unsubscribes during a blast is not messaged.
+  unsubscribes during a blast is not messaged. Bulk can wait in a channel queue for many minutes
+  (or until quiet hours end), so the adapter re-checks unsubscribes, suppressions and the
+  notification's kill switch from a cache right before the provider call.
 - **Quiet hours:** normal and bulk messages are deferred to the end of the user's quiet window,
   and dropped if their expiry passes first; transactional messages (2FA, password reset) bypass
   quiet hours.
 - **Broadcast inbox:** a blast writes one `broadcasts` row per time zone, with `visible_from` set
   to that zone's send time, instead of 100M inbox rows. The inbox read merges the user's personal
   rows with broadcasts that match their segments and time zone and have `visible_from` ≤ now, so
-  Tokyo does not see a 9 am Berlin blast early. Read state for broadcasts is kept per user in
+  Tokyo does not see a 9 am Berlin blast early. The merge also applies the user's in-app
+  preference for the category, since no router ran for them. Read state for broadcasts is kept per user in
   `broadcast_read` (or as one last-read timestamp per user).
 
 ### 5.4 Dedup and frequency caps
@@ -152,16 +163,21 @@ roll up stats to `notifications`.
   one transaction and a relay publishes the outbox to Kafka, so a crash between the database write
   and the Kafka write cannot drop an accepted notification.
 - Workers insert the `(notification_id, user_id, channel)` row as `sending` with a short lease
-  before calling the provider, and mark it `sent` once the provider accepts. A redelivered queue
+  before calling the provider, and mark it `sent` once the provider accepts. The insert is
+  conditional (insert-if-absent, a lightweight transaction in a wide-column store) and the lease is
+  longer than the provider call timeout, so two workers cannot both own a row. A redelivered queue
   message skips a `sent` row and resends a `sending` row whose lease has expired (the worker died
-  mid-call). A `sending` row whose lease has **not** expired may belong to a worker that is still
+  mid-call), taking it over with a compare-and-set on `lease_until`. A `sending` row whose lease has **not** expired may belong to a worker that is still
   mid-call or one that just died, so the message goes to the retry/delay topic and is checked again
   after `lease_until`; it is never committed and dropped. Skipping on the row alone would lose a
   message when a worker crashes after the insert; the lease trades that for a very rare duplicate,
   so say so.
 - **Frequency caps** per user and category (for example at most 3 marketing pushes a day) kept in
-  Redis counters with daily expiry: `INCR` first, then compare with the cap and skip if over, so
-  concurrent workers cannot both pass a read-then-write check. Transactional categories are exempt.
+  Redis with daily expiry: one Lua script gives each `notification_id` an ordinal in the user's
+  per-day hash (the next count if new, the stored one if already there), and the worker skips if
+  the ordinal is over the cap. It is atomic, so concurrent workers cannot both pass a
+  read-then-write check, and a replayed batch gets the same ordinal back instead of counting twice
+  and dropping a message that was within the cap. Transactional categories are exempt.
 
 ---
 

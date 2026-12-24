@@ -50,7 +50,7 @@ nodes             (namespace_id, node_id) PK, parent_id, name, type: file | fold
                   UNIQUE (namespace_id, parent_id, lower(name)) WHERE NOT is_deleted   ← the folder tree
 file_revisions    (namespace_id, node_id, rev) PK, block_list[], size, created_by_device, created_at
 journal           (namespace_id, seq) PK, node_id, rev, op: add | modify | move | delete     ← change log
-blocks            (dedup_scope, sha256) PK, size, generation, regions, ref_count, zero_since, state: live | deleting
+blocks            (dedup_scope, sha256) PK, size, generation, regions, ref_count, zero_since, last_ref_at, state: live | deleting
 shares            (namespace_id, grantee_id, role)
 device_cursors    (device_id, namespace_id) → last_seen_seq
 ```
@@ -127,9 +127,9 @@ device_cursors    (device_id, namespace_id) → last_seen_seq
    that every block exists and is live in the namespace's scope and increments its `ref_count`;
    then it writes the revision on the namespace's shard. If that write fails (`409`), it decrements
    them again. A crash between the steps leaves a count too high, which only delays GC until a
-   periodic recount against `file_revisions` fixes it (skipping blocks incremented in the last
-   hour, so it cannot race a commit in flight); the reverse order could let GC delete a block a
-   revision already uses. A client cannot commit a file pointing at missing data.
+   periodic recount against `file_revisions` fixes it (skipping blocks whose `last_ref_at` is
+   within the last hour, so it cannot race a commit in flight); the reverse order could let GC
+   delete a block a revision already uses. A client cannot commit a file pointing at missing data.
    Knowing a hash must never be enough to claim a block (Dropbox's 2011 "Dropship" hack used this
    to download other people's files): blocks are keyed per scope, and for a block the user did not
    upload and cannot already read, the server challenges the client for the hash of random byte
@@ -176,8 +176,10 @@ Commit is idempotent (Idempotency-Key), so a retry after a timeout cannot create
   `UPDATE nodes SET latest_rev = :new WHERE namespace_id = :ns AND node_id = :id AND latest_rev =
   :base_rev AND NOT is_deleted`; zero rows updated means `409`. A commit to an existing file
   changes only its contents, never its parent or name, so an offline edit does not undo a rename
-  made elsewhere. If the file, or a folder above it, was deleted meanwhile, the commit gets `409`
-  and the client commits its version as a new file at the old path (re-creating the folders), so
+  made elsewhere. The `UPDATE` sees only the file's own row, so in the same transaction (under
+  the namespace lock) the commit also walks up from the parent and gets `409` if any folder above
+  is deleted; a new file or a move into a deleted folder is refused the same way. After that `409`
+  the client commits its version as a new file at the old path (re-creating the folders), so
   the edit does not vanish into the trash.
 - A new file (`base_rev = null`) gets `409` if `(parent_id, lower(name))` already exists, via the unique
   constraint. Two devices that create the same path offline end in a conflicted copy, not two
@@ -189,11 +191,15 @@ Commit is idempotent (Idempotency-Key), so a retry after a timeout cannot create
   its own descendant would make a cycle and cut the subtree off from the root. Because of the lock,
   two concurrent moves (A into B, B into A) cannot each pass the check. A mount is never moved
   into the shared folder it points to.
-- Deleting a folder marks one row; its subtree is hidden with it. A revision keeps its block refs
-  until it is more than 30 days old and no longer current (a deleted file's last revision counts
-  as current for 30 days after the delete), so a restore always finds its blocks. A restore
-  also restores any deleted folders above the file, and takes a conflicted-copy name if the old
-  name is taken.
+- Deleting a folder marks one row; its subtree is hidden with it. After 30 days a background job
+  marks the whole subtree deleted as of the folder's delete time, so its files stop counting as
+  current and release their blocks; otherwise a deleted folder would pin its contents forever. A
+  revision keeps its block refs until it is more than 30 days old and no longer current (a
+  deleted file's last revision counts as current for 30 days after the delete), so a restore
+  within that window always finds its blocks. Restoring a file whose folder was deleted
+  re-creates the path with new folder rows and moves the file there; un-deleting the old folder
+  row would bring back every file deleted with it. A restore takes a conflicted-copy name if the
+  old name is taken.
 - Cross-namespace moves (between a user's files and a shared folder, or sharing an existing
   folder) are copy + delete with a small saga; when the two dedup scopes differ, the blocks are
   copied server-side into the target scope, since each scope has its own key.
@@ -209,7 +215,7 @@ Commit is idempotent (Idempotency-Key), so a retry after a timeout cannot create
 | Metadata shard primary fails | Synchronous replica promoted; clients retry commits; reads of other namespaces unaffected |
 | Notification service down | Clients fall back to polling `/changes` every minute; nothing is lost |
 | Orphan blocks (uploaded, never committed) | GC takes blocks whose ref_count has been 0 for a grace period (a day), marks the row deleting, rechecks ref_count and deletes only if still 0. Commit increments refs in the same transaction that verifies blocks (a deleting or missing block fails the commit, and the client re-uploads it), and `/uploads/check` treats ref_count-0 blocks older than half the grace period as missing, so GC never deletes a block a commit relies on. A re-upload of a block being deleted must not land on the key GC is removing: object keys are `scope/sha256/generation` and each re-upload gets a new generation (or presigns for that hash are refused until the delete finishes) |
-| Region loss | Erasure coding across zones does not survive a region loss, so a block is copied to a second region before its commit is acknowledged (or the commit records which regions hold it). Metadata is replicated asynchronously to a standby region (RPO of seconds) and never references a block the standby lacks. The standby starts a new journal epoch on promotion: cursors from before it get `410`, because the lost seconds' sequence numbers will be reused for different changes, and the full resync re-commits any edit whose acknowledged commit was lost |
+| Region loss | Erasure coding across zones does not survive a region loss, so a block is copied to a second region before its commit is acknowledged (or the commit records which regions hold it). Metadata is replicated asynchronously to a standby region (RPO of seconds) and never references a block the standby lacks. The standby starts a new journal epoch on promotion: cursors from before it get `410`, because the lost seconds' sequence numbers will be reused for different changes, and the full resync re-commits any edit whose acknowledged commit was lost. Revision numbers carry the epoch in their high bits for the same reason: a device holding a lost rev gets `409` and keeps a conflicted copy, instead of matching a new revision with the same number. The blocks shards and namespace shards lag by different amounts, so the standby can hold a revision whose `ref_count` increment was lost; GC stays paused after promotion until a full recount against `file_revisions` has run |
 
 ---
 

@@ -26,18 +26,19 @@ independent.
 ```text
 WebSocket /docs/{doc_id}/session          (after an HTTP auth check for the doc)
 client → server  OPS     {client_id, op_id, base_rev, ops: [insert(pos, text, attrs) | delete(pos, len) | format(...)]}
-                 CURSOR  {client_id, selection}
+                 CURSOR  {client_id, rev, selection}
 server → client  ACK     {op_id, rev}                         your ops are committed at rev
                  REMOTE  {rev, client_id, ops}                someone else's ops, already transformed
-                 PRESENCE{client_id, user, selection}
+                 PRESENCE{client_id, user, rev, selection}
 HTTP: GET /docs/{id}/history?cursor= , POST /docs/{id}/restore {rev}, sharing endpoints
 ```
 
 Each client has **at most one `OPS` batch in flight**. The server transforms a batch only over
 ops committed since `base_rev`, so a second unacknowledged batch, whose positions already assume
 the first batch is applied, would be transformed over the first batch again and land in the wrong
-place. Further edits are buffered until the `ACK`, then sent as one
-batch with `base_rev` = the acknowledged rev (as in Jupiter, Wave and ot.js).
+place. Further edits are buffered (and transformed over arriving `REMOTE` ops) until the `ACK`,
+then sent as one batch with `base_rev` = the latest rev the client has applied, which is at least
+the acknowledged rev (as in Jupiter, Wave and ot.js).
 
 ---
 
@@ -50,8 +51,9 @@ snapshots   (doc_id, rev) → full document state (object storage for big docs)
 acl         (doc_id, principal) → role
 ```
 
-Loading a document = latest snapshot + ops after it. A snapshot every ~1,000 ops keeps load time
-bounded. The op log doubles as the audit trail and version history.
+Loading a document = latest snapshot + ops after it. A snapshot every ~1,000 ops, and when the
+last session closes, keeps load time bounded and means ops only move to cold storage (§5.5) once
+a snapshot covers them. The op log doubles as the audit trail and version history.
 
 ---
 
@@ -86,8 +88,9 @@ rev 10 reaches the owner at rev 12, the owner **transforms** it over ops 11 and 
 document is `abc`; Alice inserts `X` at position 1 (`aXbc`), Bob concurrently deletes position 0.
 If Bob's delete commits first, Alice's insert is transformed to position 0, giving `Xbc` for
 everyone. Two inserts at the same position need a deterministic tie-break: the op committed
-first goes left (ties by `client_id` where commit order is not known yet), so every editor
-gets the same text. The owner assigns a single total order, so the transform rules only need to handle a
+first goes left. A client transforming an incoming `REMOTE` op against its own pending ops uses
+the same rule, since the remote op is always committed before them, so every editor gets the
+same text. The owner assigns a single total order, so the transform rules only need to handle a
 client vs the server, which is much simpler than peer-to-peer OT.
 
 **CRDTs** (for example sequence CRDTs as in Yjs or Automerge) give every character a unique,
@@ -124,19 +127,26 @@ better choice if offline-first or peer-to-peer editing is a core requirement.
 - The client applies its own ops immediately (optimistic), sends them in small batches (one in
   flight at a time, §2), and keeps a queue of **unacknowledged** and buffered ops. Incoming remote ops are transformed against that queue so the
   local view stays consistent.
-- Every op has an `op_id`; the owner ignores duplicates, so resending after a reconnect is safe.
+- Every op has an `op_id`, and the op log stores it. A batch whose `ACK` was lost may already be
+  committed: the owner looks for its `op_id` among the ops after its `base_rev` and, if found,
+  re-sends the `ACK` with that rev instead of applying it twice. The client likewise treats its
+  own `op_id` in the catch-up ops as the `ACK`, not as a remote op to transform over. So
+  resending after a reconnect is safe.
 - Offline: the queue grows with `base_rev` fixed; on reconnect the client fetches ops since
   `base_rev`, transforms its queue over them, and sends. If `base_rev` is older than the hot op
   log, the missing ops must come from cold storage (§5.5), which is slow, and transforming a
   long offline queue over many thousands of ops is impractical. So the client replays cold ops
-  when there are few, and only when there are too many falls back: diff the client's document
-  against the current one, merge, and show a "your changes were merged" notice.
+  when there are few, and only when there are too many falls back: a three-way merge of the
+  client's document and the current one, with the `base_rev` version (from snapshots) as the
+  common ancestor, so others' edits are not reverted; then show a "your changes were merged"
+  notice.
 
 ### 5.4 Presence and cursors
 
 Cursors are **ephemeral**: kept in the owner's memory, broadcast to editors at most every ~100 ms,
-never written to the op log. Cursor positions are transformed by the same ops so they stay on the
-right character.
+never written to the op log. Each cursor carries the rev it is based on (§2); the owner and every
+receiver transform it over the ops since then (and a receiver over its own pending ops) so it
+stays on the right character.
 
 ### 5.5 Version history
 

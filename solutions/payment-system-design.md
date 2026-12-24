@@ -39,7 +39,8 @@ browser, which keeps our servers out of most PCI DSS scope.
 ## 3. Data model
 
 ```sql
-payments          (payment_id PK, order_id UNIQUE, amount, captured_amount, currency, status, version, created_at)
+payments          (payment_id PK, order_id UNIQUE, amount, captured_amount, currency, status,
+                   current_attempt_id, version, created_at)
 idempotency_keys  (key PK, request_hash, payment_id, response, created_at)  -- reject same key with a different body
 payment_attempts  (attempt_id PK, payment_id, psp, psp_reference, psp_idempotency_key, status, raw_response)
                   -- psp_reference (e.g. PaymentIntent id) is saved before confirming; attempt_id also
@@ -94,9 +95,10 @@ Amounts are integers in minor units (cents), never floats; the exponent comes fr
    Same key, different body → 422.
 3. `payments.order_id` is unique, so even two different keys cannot create two payments for one
    order. A retry with a new card under a new key returns the existing payment and adds a new
-   attempt to it, only once the previous attempt has failed. It first moves the payment back with
-   `UPDATE payments SET status = 'pending', version = version + 1 WHERE payment_id = $p AND
-   status = 'failed' AND version = $v`; 0 rows means another retry won, so return that one.
+   attempt to it, only once the previous attempt has failed. It moves the payment back and
+   inserts the attempt in one transaction: `UPDATE payments SET status = 'pending',
+   current_attempt_id = $new, version = version + 1 WHERE payment_id = $p AND status = 'failed'
+   AND version = $v`; 0 rows means another retry won, so return that one.
 4. The PSP call carries **our** idempotency key per attempt, so a retried call to the PSP cannot
    create a second charge on their side.
 5. Webhooks are deduplicated by `(psp, event_id)`, inserted in the same transaction as the change
@@ -121,8 +123,9 @@ partially_refunded ─▶ disputed   (buyers often dispute after a partial refun
 - **Refunds** are only for captured payments (before capture, void or capture less). Each refund is
   a `refunds` row checked against `captured_amount` under the payment row lock, then sent to the
   PSP with its own key; a refund timeout is unknown, like a charge.
-- **Abandoned 3-D Secure:** after a timeout, cancel the attempt at the PSP and mark it `failed`, or
-  the buyer can never retry with another card.
+- **Abandoned 3-D Secure:** after a timeout, cancel the attempt at the PSP and, once the cancel
+  succeeds, mark it `failed`, or the buyer can never retry with another card. If the PSP says it
+  already succeeded, record that instead.
 - **Disputes (chargebacks):** when the PSP pulls the funds, post psp_receivable −(amount + fee),
   disputes +(amount + fee); `won` reverses the amount (the dispute fee usually stays an expense),
   `lost` recovers it from the seller (seller_payable +amount, disputes −amount) or leaves it in
@@ -139,7 +142,8 @@ partially_refunded ─▶ disputed   (buyers often dispute after a partial refun
   forward (the one way back is `failed → pending` for a new attempt, §5.1), so a late webhook that
   says "authorized" after we already recorded "captured" is ignored. A webhook updates the attempt
   it names; the payment follows only its current attempt, so a late "failed" for an old attempt
-  cannot fail the payment while a newer attempt is in flight.
+  cannot fail the payment while a newer attempt is in flight. A success on an attempt that is no
+  longer current is voided or refunded, so the buyer is charged once.
 - The status change, the ledger entries and the outbox event commit in **one database
   transaction**; the outbox relay then publishes `payment_captured` for orders and payouts.
 

@@ -44,10 +44,14 @@ DELETE /conversations/{id}
 Starting generation and reading the stream are separate calls. That separation is what lets a
 client reconnect to a stream that is still being generated.
 
-**No dual write on POST:** one transaction inserts the user message and an assistant row with
+**No dual write on POST:** input moderation, rate limits and admission run first, so a rejected
+request writes nothing. Then one transaction inserts the user message and an assistant row with
 `status=queued` (plus an outbox entry); the job is enqueued from the outbox after commit. A
-sweeper re-enqueues rows stuck in `queued`; a `streaming` row whose worker stopped heartbeating
-is resumed elsewhere (section 6) or marked `failed` once retries run out. A repeated `Idempotency-Key` returns the existing `message_id`.
+sweeper re-enqueues rows stuck in `queued` (dispatch skips duplicates, 5.5) and marks them
+`failed` past a maximum wait; a `streaming` row whose worker stopped heartbeating is resumed
+elsewhere (section 6) or marked `failed` once retries run out. The `Idempotency-Key` is stored
+under a unique `(user_id, key)` constraint in the same transaction, so a repeated or concurrent
+retry returns the existing `message_id` instead of starting a second generation.
 
 **Why SSE:** tokens flow one way, server to client. SSE is plain HTTP, passes through proxies and
 CDNs, and has a built-in reconnect with `Last-Event-ID`. WebSocket would add state with no benefit.
@@ -57,10 +61,12 @@ CDNs, and has a built-in reconnect with `Last-Event-ID`. WebSocket would add sta
 ## 3. Data model
 
 ```text
-conversations   (conversation_id PK, user_id, title, model, created_at, updated_at, summary?, deleted_at)
+conversations   (conversation_id PK, user_id, title, model, created_at, updated_at, summary?,
+                summary_through_message_id?, deleted_at)
 messages        (conversation_id, message_id) PK, parent_message_id, role, content, model, token_counts,
-                status: queued | streaming | complete | cancelled | failed, created_at
-stream_buffer   (Redis stream, TTL ~10 min): message_id → token chunks (text + token ids) with offsets, status
+                status: queued | streaming | complete | cancelled | failed, attempt, idempotency_key, created_at
+stream_buffer   (Redis stream, TTL ~10 min): message_id → token chunks (text + token ids) with offsets,
+                status, current attempt
 usage           (user_id, day) → tokens_in, tokens_out, by model                          rate limits and billing
 ```
 
@@ -103,7 +109,9 @@ allows edits and regenerations as branches without rewriting history.
   buffer (a Redis stream keyed by `message_id`), and the final text to the conversation store.
 - The stream edge reads from the buffer and writes SSE events with `id: <offset>`. If the
   client's connection drops, it reconnects with `Last-Event-ID` (or `?offset=`) to any edge server
-  and continues where it left off. Generation never depended on the client's connection.
+  and continues where it left off. Generation never depended on the client's connection. If the
+  buffer has already expired, the edge serves the stored message instead. Every stream read
+  checks that the caller owns the message and its conversation is not deleted.
 - If the client is gone for good, generation still finishes (it is cheap to finish, and the user
   will see it in history) unless the user cancelled.
 - **Deploys:** edge servers drain by closing streams gracefully; clients reconnect elsewhere with
@@ -130,8 +138,9 @@ allows edits and regenerations as branches without rewriting history.
 
 - **Limits in tokens, not requests.** A request can cost 100 tokens or 200K. Rate limits are
   token buckets on input + output tokens per user per minute and per day, with tier-specific sizes.
-- **Separate queues per tier** with weighted fair scheduling (for example paid gets 70% of
-  dispatch slots, free 30%, and free can use idle paid capacity but is preempted first).
+- **Separate queues per tier** with weighted fair scheduling, with shares counted in tokens (GPU
+  work), not requests (for example paid gets 70%, free 30%; free can borrow idle paid capacity,
+  and only that borrowed work is preempted first, so free never drops below its share).
 - **Admission control under overload:** when queue wait for a tier exceeds its TTFT budget,
   reject new free-tier requests early with a clear "at capacity, try again" (and a retry-after)
   rather than letting everyone time out. Lower the free tier's max output length and route it to
@@ -145,7 +154,10 @@ Each turn resends the whole conversation, so turn N costs roughly N times turn 1
 
 1. **Prompt/prefix caching** (5.2) makes repeated history cheap on the GPU while it is warm.
 2. **Context budget per tier:** beyond it, older turns are **summarized** into a running summary
-   stored on the conversation, and only the last K turns go in verbatim.
+   stored on the conversation, and only the last K turns go in verbatim. The summary records the
+   last message it covers; a branch (edit or regenerate) whose ancestors do not include that
+   message rebuilds its own summary instead of inheriting another branch's history. Re-summarize
+   in large steps, not every turn, so the prompt prefix stays stable and keeps hitting the cache.
 3. **Retrieval over history** for very long chats: embed old turns and pull only relevant ones.
 4. Tell users when a conversation is very long ("start a new chat for best results"); this is a
    product decision as much as an engineering one.
@@ -158,7 +170,9 @@ Each turn resends the whole conversation, so turn N costs roughly N times turn 1
   reaches a GPU.
 - **Running:** the API pushes the cancel to the owning worker (the router knows which), which
   calls the engine's abort for that sequence and frees its KV-cache blocks at once. No polling of
-  Redis on every decode step. Freeing GPU memory matters more than the HTTP response.
+  Redis on every decode step. The cancel also closes the stream buffer with a `cancelled` event, so
+  readers stop, and a worker that missed the push (cancel raced with dispatch) has its next append
+  rejected and aborts. Freeing GPU memory matters more than the HTTP response.
 - **Cancel vs complete race:** cancel is a conditional update (`queued | streaming → cancelled`
   only if still in one of those states), so a cancel never overwrites a `complete` message; the
   partial text is kept with the cancelled one.
@@ -169,7 +183,7 @@ Each turn resends the whole conversation, so turn N costs roughly N times turn 1
 
 | Failure | What happens |
 |---|---|
-| GPU worker dies mid-generation | The router sees the stream stop. Another worker re-prefills the prompt plus the tokens already committed to the stream buffer and continues decoding from that offset (sampling again from scratch would produce different text). The buffer stores token ids with each chunk's offset, and the new worker resumes from those ids, because re-tokenizing the committed text can split it differently. The client sees a pause, never rewritten text |
+| GPU worker dies mid-generation | The worker's heartbeat stops. Another worker takes the row over with a conditional update that bumps `attempt` (skipped if the row was cancelled meanwhile) and fences the buffer to the new attempt, so appends from the old worker, if it was only slow, are rejected and it aborts. The new worker, on the same model version as the row, re-prefills the prompt plus the tokens already committed to the stream buffer and continues decoding from that offset (sampling again from scratch would produce different text). The buffer stores token ids with each chunk's offset, and the new worker resumes from those ids, because re-tokenizing the committed text can split it differently. The client sees a pause, never rewritten text |
 | Stream buffer node lost | Clients reconnect; the worker republishes from its in-memory sequence; if lost entirely, the message completes in the store and shows on refresh |
 | Region out of GPUs | New conversations route to another region; continuing ones stay put unless the wait exceeds the TTFT budget (then recompute the prefix in the new region) |
 | Moderation service slow | Input check has a strict timeout. On timeout the category is unknown, so decide by account: fail open for established low-risk accounts (with async review of the prompt), fail closed for new or flagged accounts. Output is checked in chunks alongside streaming |
@@ -184,7 +198,8 @@ Each turn resends the whole conversation, so turn N costs roughly N times turn 1
 - **Prompt injection** matters once tools or browsing are added: content from tools is untrusted
   data, never instructions; tool calls with side effects need user confirmation.
 - **Privacy:** conversations encrypted at rest, visible only to the owner; clear retention and
-  deletion (delete removes messages and summaries; backups expire on schedule); an opt-out of
+  deletion (delete cancels any running generation, drops its stream buffer, and removes messages,
+  summaries and history embeddings; backups expire on schedule); an opt-out of
   training use; access by staff only through audited, ticketed tools.
 - **Abuse:** token limits, concurrency caps, account and payment reputation, detection of
   automated scraping through the free tier.

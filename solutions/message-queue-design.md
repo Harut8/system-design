@@ -101,6 +101,10 @@ Clients fetch cluster metadata (which broker leads which partition) and talk to 
   only the partitions that must move, instead of stopping the whole group.
 - Consumers commit offsets to an internal compacted topic. On restart they resume from the last
   committed offset. Commit after processing (at-least-once), not before (at-most-once).
+- A consumer that stalls past `max.poll.interval.ms` loses its partitions but may still finish its
+  batch while the new owner reprocesses it. Its late commit is rejected (old generation), but its
+  external writes are not: make them conditional on the offset or a version (write only if newer),
+  so a late duplicate cannot overwrite newer data.
 - **Lag** (latest offset minus committed offset per partition) is the key health metric.
 
 ### 5.4 Delivery guarantees
@@ -112,8 +116,10 @@ Clients fetch cluster metadata (which broker leads which partition) and talk to 
 | Exactly-once (within the log) | **Idempotent producer** (producer id + epoch + per-partition sequence; leader drops duplicates) plus **transactions** that write output messages and consumer offsets atomically, read with `read_committed` |
 
 Idempotence dedupes only within one producer session: a restarted producer gets a new id, so its
-re-sends are duplicates unless it uses a `transactional.id` (same id, bumped epoch, which also fences
-the old "zombie" instance) or the consumer dedupes by an application key.
+re-sends are duplicates unless it uses a `transactional.id` and commits its input position in the
+same transaction (same id, bumped epoch: the old instance's open transaction is aborted and the
+"zombie" is fenced; a transaction that already committed is not undone, so only the committed input
+position tells the new instance what not to re-send) or the consumer dedupes by an application key.
 
 Exactly-once stops at the log's edge: writing to an external database still needs idempotent
 writes (upsert by key) or the outbox pattern.
@@ -147,7 +153,8 @@ instead of forcing one.
 ## 7. Security and multi-tenancy
 
 - TLS everywhere; authentication (mTLS or SASL/OAuth); ACLs per topic and per consumer group.
-- **Quotas** on produce and fetch bytes per client so a runaway producer gets throttled, not the cluster.
+- **Quotas** on produce and fetch bytes per authenticated user (not only per `client.id`, which a
+  client picks itself), so a runaway producer gets throttled, not the cluster.
 - Personal data in an immutable log: use compacted topics with tombstones for deletable data, or
   encrypt per user and delete the key (crypto-shredding); keep retention short where possible.
   A tombstone only removes data after compaction runs (bounded by `max.compaction.lag.ms`) and is

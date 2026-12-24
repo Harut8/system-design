@@ -60,7 +60,7 @@ Redis types).
 
 1. One key gets 1M reads/s. *(Client-side near cache with a short TTL, read replicas for that key, or key splitting.)*
 2. A popular key expires and 50,000 requests miss at once. *(Request coalescing, a lock per key for the refill, early probabilistic refresh, serve stale while revalidating.)*
-3. A node holding 5% of keys dies at peak. *(Replica promotion; if no replica, the database gets 5% more misses; it must survive that or be protected by admission control.)*
+3. A node holding 5% of keys dies at peak. *(Replica promotion; if no replica, 5% of all reads now miss, which at a 95% hit rate roughly doubles database load; it must survive that or be protected by admission control.)*
 4. Add 10 nodes. How much data moves? *(About 10/(N+10) of keys, ≈9% at N=100, with consistent hashing or slot moves; migrated slot by slot.)*
 5. A team writes to the database then the cache, and readers see old values. *(Delete the cache key after the write, or update from change data capture; watch the race with concurrent reads.)*
 

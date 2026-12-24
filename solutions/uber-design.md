@@ -145,7 +145,9 @@ drivers on both sides.
 6. **Freeing the driver**: when the trip reaches `completed` or `cancelled`, the driver state goes
    back to `available`. A crash between that commit and the in-memory write would leave the driver
    `on_trip` forever, so the sweeper also reconciles driver state with `active_driver_trip`:
-   `on_trip` with no row → `available`; a row but not `on_trip` → `on_trip`. Driver status changes
+   `on_trip` with no row → `available`; a row but not `on_trip` → `on_trip`. It reads the driver's
+   version before checking the table and CASes on that version, so a trip that starts or ends
+   during the check is not overwritten. Driver status changes
    are CAS too: `offline` from `available` or `offered` (dropping the offer); during a trip it waits
    for the trip to end; `available` never overwrites `offered` or `on_trip`.
 

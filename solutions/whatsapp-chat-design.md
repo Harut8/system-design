@@ -11,7 +11,7 @@ connection, and delivery guarantees across flaky mobile networks.
 | Number | Value | What it decides |
 |---|---|---|
 | Concurrent connections | 200M | Connection gateways are their own tier. At a conservative 500K connections per tuned server, that is ~400 gateway servers per peak, plus headroom. |
-| Messages | 20B/day ≈ 230K/s average, ~700K/s peak | The message store must take ~1M writes/s including receipts. A wide-column store partitioned by conversation fits. |
+| Messages | 20B/day ≈ 230K/s average, ~700K/s peak | The message store must take ~2M writes/s at peak: each send is a message insert plus a `send_dedup` entry, and receipts and cursor updates come on top. A wide-column store partitioned by conversation fits. |
 | Fan-out | Average group ~10 members, max 1,000 | Delivery work is several times the send rate. |
 | Message size | ~1 KB ciphertext + metadata per copy | A 1:1 message is stored once per recipient device plus the sender's other devices (up to 7 copies with 4 devices each), so several KB; a group message is one sender-key copy. Tens of TB/day if kept forever; keep undelivered messages only, for at most 30 days (see §5.4). |
 
@@ -69,6 +69,7 @@ messages             PARTITION (conversation_id, bucket) CLUSTER seq DESC
 send_dedup           (conversation_id, client_msg_id) → seq, TTL ~7 days                 read and written by the sequencer
 device_cursors       (user_id, device_id, conversation_id) → delivered_seq, read_seq
 user_conversations   (user_id) → list of conversation_id ordered by last activity     the chat list
+user_devices         (user_id) → device_ids, list_version        bumped on link or unlink; checked against SEND's devices_version
 sessions (Redis)     device_id → {gateway_id, conn_id}, TTL ~10 min, refreshed in batches by the gateway
 last_seen            (user_id) → timestamp, written on disconnect
 ```
@@ -225,7 +226,7 @@ large payloads.
 
 | Failure | What happens |
 |---|---|
-| Gateway with 1M connections dies | Clients reconnect with exponential backoff and **full jitter** to other gateways; gateways cap new-connection rate and shed with "retry in N seconds" so the herd does not take down the next one. Clients `SYNC` from their cursors; nothing is lost because nothing durable lived on the gateway. |
+| Gateway with 500K-1M connections dies | Clients reconnect with exponential backoff and **full jitter** to other gateways; gateways cap new-connection rate and shed with "retry in N seconds" so the herd does not take down the next one. Clients `SYNC` from their cursors; nothing is lost because nothing durable lived on the gateway. |
 | Session registry partition lost | Entries rebuild as gateways re-register their connections; meanwhile deliveries fall back to push notifications and sync on next open. |
 | Message store slow | Sends queue in the message service with a bounded buffer; past it, gateways reply "retry" and the phone keeps the message pending (single clock icon). |
 | Push provider outage | Messages still wait in the store; users get them when they open the app. |

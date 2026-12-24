@@ -28,7 +28,7 @@ GET /top?window=1h|24h|30d|all&country=DE&category=music&k=100
 ## 3. High-level design
 
 ```text
- Views ─▶ Kafka (partition by user_id) ─▶ Stage 1: pre-aggregate (item, n) per second
+ Views ─▶ Kafka (partition by user_id) ─▶ Stage 1: pre-aggregate (item, minute, n) per second
                                                              │ shuffle by item_id
                                                              ▼
                                           ┌───────────────────────────────────┐
@@ -43,8 +43,8 @@ GET /top?window=1h|24h|30d|all&country=DE&category=music&k=100
                                           └──────────────────┬────────────────┘
                                                              ▼
                                          Results store (key: window|country|category) ─▶ cache/CDN ─▶ API
- All-time and 30-day: daily batch totals over raw views in object storage + today's stream counts,
- ranked over a candidate set (see 4.3)
+ All-time and 30-day: daily batch totals over raw views in object storage + stream counts since
+ the batch cutoff, ranked over a candidate set (see 4.3)
 ```
 
 ---
@@ -68,8 +68,9 @@ errors.)
 
 **Hot items:** one viral video. Kafka is partitioned by user (or randomly), not by item, so a hot
 item's raw views spread over all partitions. Stage 1 counts locally for a second and emits
-`(item, n)`; only then is the stream keyed by item, so the stage-2 task owning the hot item gets
-one message per stage-1 task per second instead of thousands. Partitioning Kafka by item would put
+`(item, minute, n)`, keeping the event-time minute so stage 2 buckets late views correctly; only
+then is the stream keyed by item, so the stage-2 task owning the hot item gets one message per
+stage-1 task per second instead of thousands. Partitioning Kafka by item would put
 every raw view of the hot item on one partition before any pre-aggregation could help. If one
 task still cannot keep up, salt the key (`item#0` … `item#15`), and add a second merge stage that
 sums the salted partial counts per item before ranking.
@@ -77,11 +78,13 @@ sums the salted partial counts per item before ranking.
 ### 4.2 Sliding windows
 
 Keep counts in **minute buckets** per item. The 1-hour count is the sum of the last 60 buckets.
-Each minute: add the newest bucket, subtract the bucket that left the window. For 24 hours, use
-23 full hour buckets plus minute buckets for the two partial edge hours (the current one and the
-one leaving the window), so the list still slides every minute. That means keeping minute buckets
-until their hour leaves the window; only the edge hours are read, so the rest can sit in
-disk-backed state (e.g. RocksDB). If that is too costly, say plainly that the 24-hour list slides
+Keep it as a running total: add each count as it lands in a bucket inside the window (late ones
+too), and each minute subtract the final value of the bucket that left. Adding a bucket only once
+when its minute closes would miss its late views, then subtract them later and drift low. For 24
+hours, use 23 full hour buckets plus minute buckets for the two partial edge hours (the current
+one and the one leaving the window), so the list still slides every minute. That means keeping
+minute buckets until their hour leaves the window; only the edge hours are read, so the rest can
+sit in disk-backed state (e.g. RocksDB). If that is too costly, say plainly that the 24-hour list slides
 hourly. Memory stays proportional to active items times bucket count, and old buckets are dropped.
 
 ### 4.3 Approximate counting for big dimensions
@@ -104,15 +107,17 @@ the batch path if exact numbers are displayed.
 
 **Long windows (30 days, all time):** merging the batch top list with today's stream top list has
 the same "#101 everywhere" problem. Take candidates = batch top-K' ∪ today's top-K' (K' ≫ K), look
-up each candidate's exact batch total and today's count, add, and rank. An item outside both lists
-has at most (batch #K' + today #K'), so the result is exact as long as the K-th candidate beats
-that sum; otherwise raise K'.
+up each candidate's exact batch total and today's count, add, and rank. "Today" means everything
+after the batch cutoff: the stream keeps yesterday's day count until yesterday's batch run lands,
+or each night the lists would lose a day for a few hours. An item outside both lists has at most
+(batch #K' + today #K'), so the result is exact as long as the K-th candidate beats that sum;
+otherwise raise K'.
 
 ### 4.4 Serving
 
 The merger writes each list as one small object (K items) keyed by window, country and category.
 API servers and a CDN cache them for at most 30 s, so cache age plus the minute bucket plus
-allowed lateness stays within the 1-2 minute freshness target. A list request is one cache read.
+the watermark delay stays within the 1-2 minute freshness target. A list request is one cache read.
 
 ---
 

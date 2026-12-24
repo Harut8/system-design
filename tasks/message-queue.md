@@ -58,7 +58,7 @@ Schema registry, stream processing, cross-region replication (mention it).
 
 **Curveballs.** The interviewer changes one thing mid-design. The hint in italics is what a strong answer reaches for:
 
-1. A producer retries after a timeout and the message appears twice. *(Idempotent producer: producer id plus sequence numbers per partition, deduplicated by the leader. That covers one producer session only; across restarts use a `transactional.id` (epoch fences zombies) or dedupe by application key.)*
+1. A producer retries after a timeout and the message appears twice. *(Idempotent producer: producer id plus sequence numbers per partition, deduplicated by the leader. That covers one producer session only; across restarts use a `transactional.id` with the input position committed in the same transaction (epoch fences zombies) or dedupe by application key.)*
 2. The partition leader dies right after acknowledging with `acks=1`. *(That message can be lost; `acks=all` with a minimum in-sync replica count prevents it.)*
 3. One consumer in a group is slow and its partitions pile up. *(More partitions or more consumers; consumer lag alerts; do not let one slow member trigger constant rebalances: tune `max.poll.interval.ms`, static membership with `group.instance.id`.)*
 4. A team wants each message processed once with per-message retry and a dead-letter queue. *(That is a work queue: per-message acks and visibility timeouts; on Kafka 4.2+ share groups, otherwise a retry-topic pattern on top of the log.)*

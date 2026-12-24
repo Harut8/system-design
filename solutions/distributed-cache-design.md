@@ -11,7 +11,7 @@ the cache when it misbehaves**: rebalancing, failover, hot keys and stampedes.
 | Number | Value | What it decides |
 |---|---|---|
 | Throughput | 10M ops/s | At ~100K-200K ops/s per single-threaded shard, at least 50-100 shards; memory sets the real count. |
-| Data | 10 TB + ~30-50% overhead (keys, pointers, fragmentation) = 13-15 TB | Keep shards at 25-50 GB: a huge single-threaded shard leaves cores idle, rebuilds slowly and risks running out of memory from fork copy-on-write during a full resync. 13-15 TB ÷ 25-50 GB ≈ **260-600 primary shards**, several per host. With 1 replica each, ~26-30 TB on ~60-120 hosts of 256-512 GB; a host never holds a replica of its own primaries. |
+| Data | 10 TB + ~30-50% overhead (keys, pointers, fragmentation) = 13-15 TB | Keep shards at 25-50 GB: a huge single-threaded shard leaves cores idle, rebuilds slowly and risks running out of memory from fork copy-on-write during a full resync. 13-15 TB ÷ 25-50 GB ≈ **260-600 primary shards**, several per host. With 1 replica each, ~26-30 TB on ~60-120 hosts of 256-512 GB; a copy in every one of 3 zones for local reads (5.1) makes it ~39-45 TB on ~90-180 hosts. A host never holds a replica of its own primaries. |
 | Latency | < 1 ms p99 within a zone | Clients connect directly to the shard owning the key (no proxy hop), and reads stay in the caller's zone (see 5.1). |
 | Network | 10M ops × ~1 KB average = 10 GB/s | Spread across nodes; large values are the risk, so cap value size. |
 
@@ -93,7 +93,7 @@ A single key read 1M times per second overloads its node no matter how many node
 - **Near cache** in the client: keep hot keys in process memory for 1-5 s. Cuts remote reads by
   orders of magnitude, at the cost of a few seconds of staleness.
 - **Replicas for reads** of hot slots.
-- **Key splitting:** store copies under `key#1..key#N` and read a random one (writes update all).
+- **Key splitting:** store copies under `key#1..key#N` and read a random one (an invalidation must delete all N, or the missed copies stay stale).
 - Detect hot keys with per-node sampling and expose them on dashboards.
 
 ### 5.4 Stampedes
@@ -116,7 +116,9 @@ Cache-aside is the default: read → miss → load from DB → `SET` with TTL. O
 database, then delete the cache key** (not set it). A race remains: a reader can load the old value
 just before the write and set it after the delete. The real fix is **leases or versioned writes**:
 the cache hands a miss a lease token and refuses its `SET` if a delete came in between (memcache
-leases), or stores a version and applies set-if-newer. Short TTLs bound what is left; change data
+leases), or stores a version and applies set-if-newer. With versions, the write path must leave a
+short-lived tombstone holding the new version instead of a plain delete; after a plain delete there
+is nothing to compare against and the stale `SET` wins. Short TTLs bound what is left; change data
 capture drives invalidation. If the delete fails after the DB commit, retry it or rely on CDC. Say that the
 cache is eventually consistent by design and which data must bypass it (balances, inventory counts).
 
@@ -136,8 +138,9 @@ cache is eventually consistent by design and which data must bypass it (balances
 
 ## 7. Security and multi-tenancy
 
-- TLS in transit, authentication per tenant, key prefixes or separate logical databases per tenant,
-  and ACLs on commands. The server enforces the tenant prefix (ACL key patterns), not the client.
+- TLS in transit, authentication per tenant, key prefixes per tenant, and ACLs on commands. The
+  server enforces the tenant prefix (ACL key patterns), not the client. Not separate logical
+  databases: Redis Cluster supports only database 0, and Redis ACLs cannot pin a user to one database.
 - Memory and ops/s quotas per tenant; large tenants get dedicated clusters.
 - Sensitive data: short TTLs, encryption at the application layer if the cache is shared.
 
