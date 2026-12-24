@@ -21,6 +21,12 @@ main sections (auth, tenancy, guardrails).
 | | [Web crawler](web-crawler-design.md) | [task](../tasks/web-crawler.md) |
 | | [Game leaderboard](leaderboard-design.md) | [task](../tasks/leaderboard.md) |
 | | [Online judge (LeetCode)](leetcode-design.md) | [task](../tasks/leetcode.md) |
+| | [Search autocomplete](search-autocomplete-design.md) | [task](../tasks/search-autocomplete.md) |
+| | [Video conferencing (Zoom)](video-conferencing-design.md) | [task](../tasks/video-conferencing.md) |
+| Infrastructure | [Distributed message queue](message-queue-design.md) | [task](../tasks/message-queue.md) |
+| | [Distributed cache](distributed-cache-design.md) | [task](../tasks/distributed-cache.md) |
+| | [Metrics and logging platform](metrics-monitoring-design.md) | [task](../tasks/metrics-monitoring.md) |
+| | [Webhook delivery](webhook-delivery-design.md) | [task](../tasks/webhook-delivery.md) |
 | Data and money | [Payment system](payment-system-design.md) | [task](../tasks/payment-system.md) |
 | | [Ad click aggregator](ad-click-aggregator-design.md) | [task](../tasks/ad-click-aggregator.md) |
 | | [Top-K trending](top-k-design.md) | [task](../tasks/top-k.md) |

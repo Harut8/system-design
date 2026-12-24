@@ -1,6 +1,6 @@
 # System Design Tasks
 
-Thirty-six interview-style design problems. Each has a full reference solution in
+Forty-two interview-style design problems. Each has a full reference solution in
 [`../solutions/`](../solutions/README.md) and ends with an **Interview Kit**: what to read first,
 curveballs an interviewer would throw, must-answer security and privacy questions, and a
 phased delivery plan.
@@ -15,6 +15,12 @@ phased delivery plan.
 | [File sync (Dropbox)](dropbox.md) | Mid–Senior | 45 min | Presigned uploads, chunking, dedup, sync cursors | [solution](../solutions/dropbox-design.md) |
 | [Notification system](notification-system.md) | Mid–Senior | 45 min | Priorities, provider limits and failover, preferences | [solution](../solutions/notification-system-design.md) |
 | [Game leaderboard](leaderboard.md) | Mid–Senior | 45 min | Sorted sets, ranks across shards, periodic boards | [solution](../solutions/leaderboard-design.md) |
+| [Search autocomplete](search-autocomplete.md) | Mid–Senior | 45 min | Precomputed top-K per prefix, sharding by prefix, trending | [solution](../solutions/search-autocomplete-design.md) |
+| [Distributed cache](distributed-cache.md) | Senior | 45 min | Hash slots, failover, hot keys, stampedes | [solution](../solutions/distributed-cache-design.md) |
+| [Webhook delivery](webhook-delivery.md) | Senior | 45 min | Outbox, retries over days, per-endpoint isolation, SSRF | [solution](../solutions/webhook-delivery-design.md) |
+| [Distributed message queue (Kafka-like)](message-queue.md) | Senior–Staff | 45 min | Partitioned logs, ISR replication, consumer groups, exactly-once | [solution](../solutions/message-queue-design.md) |
+| [Metrics and logging platform](metrics-monitoring.md) | Senior–Staff | 45 min | Time-series storage, cardinality, alerting that survives | [solution](../solutions/metrics-monitoring-design.md) |
+| [Video conferencing (Zoom)](video-conferencing.md) | Senior–Staff | 45 min | WebRTC, SFU, NAT traversal, simulcast | [solution](../solutions/video-conferencing-design.md) |
 | [Ride hailing (Uber)](uber.md) | Senior | 45 min | Geospatial index, matching, double dispatch | [solution](../solutions/uber-design.md) |
 | [Video platform (YouTube)](youtube.md) | Senior | 45 min | Resumable upload, transcoding, adaptive streaming, CDN | [solution](../solutions/youtube-design.md) |
 | [Web crawler](web-crawler.md) | Senior | 45 min | Frontier, politeness, dedup, traps | [solution](../solutions/web-crawler-design.md) |

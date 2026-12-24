@@ -86,7 +86,7 @@ cannot explain yet, then move on.
 | Large files (blobs) | Presigned URLs, multipart and resumable upload, chunking and sync in [Dropbox](tasks/dropbox.md); transcoding and CDN delivery in [YouTube](tasks/youtube.md) | Dropbox, YouTube, Instagram uploads |
 | Geospatial search | Geohash vs quadtree vs S2/H3 compared in [Uber](solutions/uber-design.md#51-indexing-moving-points); Redis GEO in [in-memory databases](databases/10-in-memory-databases.md) | Uber, Yelp, Tinder, delivery |
 | Counting and top-K at scale | [Stream processing](distributed-systems/22-stream-processing-flink-watermarks-eos.md), [ad click aggregator](tasks/ad-click-aggregator.md), [top-K](tasks/top-k.md) | Ad click aggregator, top-K songs, trending |
-| Search | [Twitter search](tasks/twitter-search.md) | Post search, typeahead |
+| Search | [Twitter search](tasks/twitter-search.md), [autocomplete](tasks/search-autocomplete.md) | Post search, typeahead |
 | Rate limiting and overload | [Rate limiter](tasks/api-gateway-rate-limiter.md), [resilience](distributed-systems/33-resilience-patterns-circuit-breakers.md), [load control](distributed-systems/34-adaptive-load-control-and-backpressure.md) | Any public API, flash sale |
 | Collaborative editing | OT vs CRDT in [Google Docs](tasks/google-docs.md); CRDTs in [multi-region](distributed-systems/36-multi-region-active-active-and-geo-replication.md) | Google Docs, whiteboards |
 
@@ -156,19 +156,26 @@ the core of it but not the whole question.
 | WhatsApp / chat | Real-time, delivery guarantees, presence | [Yes](tasks/whatsapp-chat.md) |
 | Live comments | Real-time fan-out | Partly: [WhatsApp](tasks/whatsapp-chat.md) |
 | Notification system | Fan-out, push providers, preferences | [Yes](tasks/notification-system.md) |
-| Distributed cache | Sharding, eviction, replication | Partly: [key-value store](tasks/key-value-store.md) |
+| Distributed cache | Sharding, eviction, replication, stampedes | [Yes](tasks/distributed-cache.md) |
 | Rate limiter | Token bucket, distributed limits | [Yes](tasks/api-gateway-rate-limiter.md) |
 | Job scheduler | Leases, retries, fairness | [Yes](tasks/job-scheduler.md) |
 | YouTube | Blobs, transcoding, CDN | [Yes](tasks/youtube.md) |
 | Top-K songs / videos | Stream aggregation, sketches | [Yes](tasks/top-k.md) |
 | Game leaderboard | Sorted sets, sharded ranking | [Yes](tasks/leaderboard.md) |
 | Ad click aggregator | Stream processing, exactly-once counts, reconciliation | [Yes](tasks/ad-click-aggregator.md) |
-| Metrics monitoring | Time-series ingest and query | Partly: [SRE track](sre-observability/ROADMAP.md), no task |
+| Metrics monitoring and logging | Time-series ingest, cardinality, alerting | [Yes](tasks/metrics-monitoring.md) |
 | Uber | Geospatial, matching, contention | [Yes](tasks/uber.md) |
 | Robinhood / trading | Order flow, market data | [Yes](tasks/ibkr-trading-platform.md) |
 | Google Docs | OT or CRDT, real-time | [Yes](tasks/google-docs.md) |
 | Web crawler | Frontier, politeness, dedup | [Yes](tasks/web-crawler.md) |
 | Post search | Inverted index, real-time ingest | [Yes](tasks/twitter-search.md) |
+| Search autocomplete | Precomputed top-K, prefix sharding | [Yes](tasks/search-autocomplete.md) |
+| Distributed message queue (Kafka-like) | Partitioned log, replication, consumer groups | [Yes](tasks/message-queue.md) |
+| Webhook delivery | Outbox, retries, per-endpoint isolation | [Yes](tasks/webhook-delivery.md) |
+| Video conferencing (Zoom) | WebRTC, SFU, NAT traversal | [Yes](tasks/video-conferencing.md) |
+| Slack / Discord | Chat plus large channels and fan-out | Partly: [WhatsApp](tasks/whatsapp-chat.md) |
+| Netflix | Video delivery, CDN | Partly: [YouTube](tasks/youtube.md) |
+| Hotel or restaurant reservation | Contention, holds | Partly: [Ticketmaster](tasks/ticketmaster.md) |
 | Payment system | Idempotency, ledger, reconciliation | [Yes](tasks/payment-system.md) |
 | Online chess | Real-time, game state | Partly: [WhatsApp](tasks/whatsapp-chat.md) (connections), [Google Docs](tasks/google-docs.md) (one owner per session) |
 | Price tracker, news aggregator, Strava | Scheduled crawling, feeds, geo | Not yet |
@@ -211,7 +218,7 @@ it safe. The last column links where this site covers it.
 | Rebalance a cluster or fix uneven data | Consistent hashing or many small partitions moved one at a time, throttled copying, and a fix for hot keys (salting, splitting) | [Sharding](distributed-systems/10-sharding-and-consistent-hashing.md) |
 | Database failover during active transactions | What the client sees (connection errors, unknown commit outcome), why idempotent retries matter, and synchronous vs asynchronous replicas (data loss window) | [Leader election](databases/16-failure-detection-and-leader-election.md), [replication](distributed-systems/04-replication-and-consistency.md) |
 | Prevent duplicate financial transactions | Idempotency keys end to end, unique constraints, a state machine with an "unknown" state, reconciliation against the provider | [Payment system](solutions/payment-system-design.md) |
-| Guarantee webhook delivery | Outbox, retries with backoff for days, signatures, per-endpoint queues so one slow customer cannot block others, a replay UI | [Sagas, outbox, idempotency](distributed-systems/06-distributed-transactions-sagas-outbox-idempotency.md), [notification system](solutions/notification-system-design.md) |
+| Guarantee webhook delivery | Outbox, retries with backoff for days, signatures, per-endpoint queues so one slow customer cannot block others, a replay UI | [Webhook delivery](solutions/webhook-delivery-design.md), [sagas, outbox, idempotency](distributed-systems/06-distributed-transactions-sagas-outbox-idempotency.md) |
 | Move from synchronous to asynchronous processing | Accept and return 202, queue with an outbox, idempotent consumers, a status endpoint or callback, dead-letter queue and alerts on its size | [Sagas, outbox, idempotency](distributed-systems/06-distributed-transactions-sagas-outbox-idempotency.md), [Kafka](distributed-systems/07-kafka-and-event-streaming.md) |
 | Millions of delayed jobs | A time-indexed store (bucketed by due time), leases instead of locks, workers that pick due jobs in batches, and fairness between tenants | [Job scheduler](solutions/job-scheduler-postgres-deep-dive.md) |
 | Graceful shutdown of workers | Stop taking new work on SIGTERM, finish or hand back leased work, drain connections, and a deadline after which work is safely retried elsewhere | [Load control](distributed-systems/34-adaptive-load-control-and-backpressure.md), [sagas and idempotency](distributed-systems/06-distributed-transactions-sagas-outbox-idempotency.md) |
