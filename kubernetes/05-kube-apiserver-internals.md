@@ -1858,7 +1858,7 @@ APF replaced the old `--max-requests-inflight` / `--max-mutating-requests-inflig
                       ▼
            ┌─────────────────────┐
            │ Execute when a seat │  request consumes seat(s) for its duration.
-           │ is available, else  │  LIST/WATCH consume MORE seats based on width
+           │ is available, else  │  LIST consumes MORE seats based on width; WATCH only until its initial burst is sent
            │ wait in queue, else │  (object count estimate). Mutations consume 1.
            │ 429 if queue full   │  When done, seats are released.
            └─────────────────────┘
@@ -1903,9 +1903,11 @@ Tuning shares is a real knob: a runaway controller in `workload-low` cannot star
 
 ### 11.3 Seats: LIST vs WATCH
 
-A request consumes **seats** for its duration. For most verbs, 1 seat. For `LIST`, the apiserver estimates the cost based on expected object count and consumes proportionally more seats. For `WATCH`, the request is long-running and consumes a single seat **for its entire duration**.
+A request consumes **seats** for its duration. For most verbs, 1 seat. For `LIST`, the apiserver estimates the cost based on expected object count and consumes proportionally more seats. A `WATCH` is long-running, but APF does **not** hold its seat for the whole connection. Per the [upstream docs](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/#execution-time-tweaks-for-watch-requests), a watch is considered done with its seat once the initial burst of notifications (the current state of matching objects, if any) has been sent. After that the watch streams events without occupying a seat.
 
-This is why a 10k-object LIST may "feel like" 5 requests under APF: it ties up 5 seats for the duration of the read. It also means a misbehaving controller that opens 100 watches consumes 100 seats and can lock out an entire PL.
+This is why a 10k-object LIST may "feel like" 5 requests under APF: it ties up 5 seats for the duration of the read. A misbehaving controller that opens hundreds of watches at once (or reconnects in a tight loop, so each new watch replays its initial burst) can still saturate a PL, but only while those initial bursts are being served. Long-lived idle watches do not hold seats; they cost apiserver memory and goroutines instead.
+
+APF also accounts for the *other* side of watches: a mutating request (create/update/delete) keeps its seats a little longer, covering the time to fan the resulting event out to watchers, and its width grows with the number of affected watchers. So watches add cost to writes, not seat occupancy while idle.
 
 ### 11.4 Shuffle-Sharding
 
@@ -1944,7 +1946,7 @@ A `LIST` request can be expensive. APF accounts for this by giving a LIST a high
 
 ```
    seats(LIST) ≈ ceil(estimated objects / 100), capped at 10
-   seats(WATCH) = 1 for the duration of the watch
+   seats(WATCH) = 1, held only until the initial burst of events is sent
    seats(everything else) = 1
 ```
 
@@ -2416,7 +2418,7 @@ A controller-runtime informer opening a watch on Pods:
 
    T+1ms  AuthN: bearer SA token → user system:serviceaccount:myns:my-op
    T+2ms  AuthZ: RBAC, ClusterRoleBinding "my-op" → ok
-   T+2ms  APF: workload-low PL, seat granted (watches consume 1 seat)
+   T+2ms  APF: workload-low PL, seat granted (a watch holds its seat only until the initial event burst is sent)
    T+3ms  Generic handler dispatch: pods storage.
           Storage.Watch(ctx, key="/registry/pods/myns",
                         opts={RV=8421337, label=app=web,
@@ -2646,7 +2648,7 @@ Multiply that by 50 controllers and you have a 10 LIST/s apiserver baseline doin
 
 ### 17.3 Abandoning a Watch Without Closing
 
-A controller that opens a watch, forgets to call `Stop()`, and leaks the connection. The apiserver keeps the goroutine, keeps the seat in APF, keeps the watch cache subscriber. Over hours, the apiserver leaks goroutines; over days, it OOMs.
+A controller that opens a watch, forgets to call `Stop()`, and leaks the connection. The apiserver keeps the goroutine and the watch cache subscriber (the APF seat is already released after the initial burst). Over hours, the apiserver leaks goroutines; over days, it OOMs.
 
 Always:
 
@@ -2661,7 +2663,7 @@ Always:
 
 ### 17.4 Per-Namespace Queries on 100k-Namespace Clusters
 
-Running `kubectl get pods -n <ns>` is fine. Running it in a loop across 100k namespaces is not — even with informers, you end up with 100k watches, each holding a seat. The right architecture for fleet-wide queries on multi-tenant clusters is a single informer at cluster-scope with appropriate authZ (a `ClusterRole`), filtered locally, not 100k namespaced ones.
+Running `kubectl get pods -n <ns>` is fine. Running it in a loop across 100k namespaces is not — even with informers, you end up with 100k watches, each costing apiserver memory and a goroutine, and a burst of initial-event work whenever they reconnect. The right architecture for fleet-wide queries on multi-tenant clusters is a single informer at cluster-scope with appropriate authZ (a `ClusterRole`), filtered locally, not 100k namespaced ones.
 
 ### 17.5 Conversion Webhook Latency
 
