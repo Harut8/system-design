@@ -23,7 +23,7 @@ survives production. Why an `UPDATE` in Postgres is really an `INSERT`. What the
 between `kubectl apply` and a running container. Where the GIL is actually dropped. Why
 your p99 alert pages at 3 a.m. for nothing.
 
-- **240+ chapters across 9 tracks**, from CPU caches to RAG evaluation, written from primary sources (papers, source code, RFCs)
+- **250+ chapters across 10 tracks**, from CPU caches to RAG evaluation, written from primary sources (papers, source code, RFCs)
 - **Labs for every track**: predict a number, measure it on your laptop with Docker, then break something on purpose
 - **42 design problems** with full solutions, and **reference implementations at four scales** (10k → 100k → 1m → 10m)
 - Spaced-repetition questions at the end of each lab section (redo after a day, a week, a month)
@@ -39,6 +39,7 @@ your p99 alert pages at 3 a.m. for nothing.
 | **Run GPU / LLM infrastructure** | [GPU mental models](gpu-observability/00-mental-models.md) → [DCGM exporter](gpu-observability/02-dcgm-exporter-deep-dive.md) → [Utilization efficiency](gpu-observability/05-gpu-allocation-and-utilization-efficiency.md) → [LLM inference](gpu-observability/14-llm-inference-observability.md) |
 | **Build RAG that holds up in production** | [RAG mental models](ai-rag/00-mental-models.md) → [Chunking](ai-rag/02-chunking-and-document-processing.md) → [Hybrid retrieval](ai-rag/04-retrieval-hybrid-and-reranking.md) → [Evaluation](ai-rag/08-evaluation-methodology.md) |
 | **Get authentication and authorization right (incl. AI agents and MCP)** | [Identity mental models](identity/00-mental-models.md) → [OAuth and PKCE](identity/04-oauth2-foundations-and-flows.md) → [OIDC](identity/05-openid-connect.md) → [Storing tokens](identity/08-storing-credentials-and-tokens-at-rest.md) → [MCP authorization](identity/13-mcp-and-agent-protocol-authorization.md) → [Agent identity](identity/14-agent-identity-delegation-registries-and-gateways.md) |
+| **Protect your app from real-world attacks** | [Attack chains](security/00-thinking-in-attack-chains.md) → [SSRF to cloud](security/01-ssrf-to-cloud-account-takeover.md) → [Access control](security/04-access-control-logic-and-races.md) → [Passkeys, OTP and login flows](security/08-passkeys-otp-and-login-flows.md) → [Supply chain](security/06-ci-cd-and-package-supply-chain.md) → [90-day plan](security/12-breaking-the-chain.md) |
 | **Know what your Python actually does** | [CPU execution model](python-mastery/00-cpu-execution-model.md) → [Refcounting](python-mastery/15-refcounting-and-ownership.md) → [Eval loop](python-mastery/20-eval-loop.md) → [The GIL](python-mastery/24-the-gil.md) → [Free-threading](python-mastery/26-free-threading.md) |
 
 ## Contents
@@ -54,6 +55,7 @@ your p99 alert pages at 3 a.m. for nothing.
 | [`gpu-observability/`](gpu-observability/README.md) | DCGM internals, GPU cluster telemetry, utilization efficiency, failure detection, LLM inference and training observability | 23 |
 | [`ai-rag/`](ai-rag/README.md) | Embeddings, chunking, vector indexes, hybrid retrieval and reranking, evaluation methodology, agents and orchestration, plus labs | 21 + labs |
 | [`identity/`](identity/README.md) | AuthN/AuthZ end to end: passwords and passkeys, sessions, JWT/JWKS, OAuth 2.x and PKCE, OIDC, `.well-known` discovery, hardening (PAR, DPoP, token exchange, FAPI), credential and token storage, SAML/SCIM, RBAC/ReBAC/policy engines, workload identity (mTLS, SPIFFE), MCP and A2A authorization, agent identity, registries and gateways, human-in-the-loop, Okta/Auth0/Entra/Keycloak mapped to protocols | 19 + labs |
+| [`security/`](security/README.md) | How real breaches are chained and how to break the chain: SSRF, browser, HTTP parsing, access control, supply chain, Kubernetes, passkey and OTP bypasses, SaaS tokens, AI agents, cloud. Built on [40+ public incidents](security/INCIDENTS.md), each with checks for your own app | 13 + labs |
 | [`tasks/`](tasks/README.md) · [`solutions/`](solutions/README.md) | 42 interview-style design problems, Mid to Staff level, each with a full solution and an interview kit | 42 |
 | [`implementation/`](implementation/) | Runnable reference implementations of the same design at 10k, 100k, 1m and 10m scale (FastAPI, Postgres, Redis, Docker Compose) | 4 designs |
 | [`primitives/`](primitives/README.md) | The reusable decisions extracted from the worked solutions, so the next design costs less than the last | — |
@@ -70,7 +72,7 @@ sheet ends with multi-day capstones. They run on a laptop with Docker; anything 
 [databases](databases/LABS.md) · [distributed-systems](distributed-systems/LABS.md) ·
 [python-mastery](python-mastery/LABS.md) · [kubernetes](kubernetes/LABS.md) (with [`k8s-learn/`](k8s-learn/README.md) for the API basics) ·
 [sre-observability](sre-observability/LABS.md) · [ai-rag](ai-rag/LABS.md) · [gpu-observability](gpu-observability/tasks.md) ·
-[identity](identity/LABS.md)
+[identity](identity/LABS.md) · [security](security/LABS.md)
 
 ## Building the site locally
 
@@ -102,5 +104,5 @@ If these notes saved you an afternoon, a ⭐ helps other engineers find them.
 ## License
 
 The notes are licensed under [CC BY-SA 4.0](LICENSE): share and adapt them with attribution,
-under the same license. Code (`implementation/`, `ai-rag/labs/`, and other source files) is
+under the same license. Code (`implementation/`, `ai-rag/labs/`, `security/labs/`, and other source files) is
 [MIT](LICENSE-CODE).

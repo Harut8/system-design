@@ -1,0 +1,2 @@
+# Only login_flow.py needs this; the other labs use the standard library.
+webauthn==3.1.0

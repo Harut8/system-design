@@ -28,6 +28,7 @@ CONTENT_DIRS=(
   kubernetes
   primitives
   python-mastery
+  security
   solutions
   sre-observability
   tasks

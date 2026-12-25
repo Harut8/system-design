@@ -1,8 +1,8 @@
 ---
 description: >-
   Free system design notes from the internals up: CPython, database storage
-  engines, distributed systems, Kubernetes, SRE and GPU observability, and RAG,
-  with hands-on labs and 42 worked design problems.
+  engines, distributed systems, Kubernetes, SRE and GPU observability, RAG,
+  identity and security, with hands-on labs and 42 worked design problems.
 ---
 
 # System Design Notes
@@ -105,6 +105,17 @@ repository alongside them.
     MCP authorization, A2A, registries, gateways and human approval.
 
     [:octicons-arrow-right-24: 19 chapters](identity/README.md)
+
+-   :material-link-off:{ .lg .middle } __Security & Attack Chains__
+
+    ---
+
+    How public breaches were chained, link by link, and how to find the same
+    shape in your own app: SSRF to cloud, supply chain, passkey and OTP
+    bypasses, stolen SaaS tokens, AI agents, and Kubernetes. Includes an
+    [incident index](security/INCIDENTS.md) and a 90-day plan.
+
+    [:octicons-arrow-right-24: 13 chapters](security/README.md)
 
 -   :material-hammer-wrench:{ .lg .middle } __Design Practice__
 

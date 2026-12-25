@@ -14,6 +14,7 @@ nav:
   - GPU Observability: gpu-observability
   - AI & RAG: ai-rag
   - Identity & Access: identity
+  - Security & Attack Chains: security
   - Design Tasks: tasks
   - Design Solutions: solutions
   - Design Primitives: primitives

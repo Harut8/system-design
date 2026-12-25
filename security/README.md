@@ -1,0 +1,61 @@
+# security — How real breaches are chained, and how to break the chain
+
+Most security material explains one bug at a time. Real breaches are sequences: a fetch feature, plus a readable metadata endpoint, plus a role with too many rights. Each piece
+looked minor on somebody's list. This track teaches the sequences, using **public incidents**, and shows how to find the same shape in **your own application**.
+
+> **How this track relates to the rest of the repo.** [`identity/`](../identity/README.md) explains how login and authorization protocols work; this track shows how they
+> fail in combination. Prompt injection has its own depth in [`ai-rag/17`](../ai-rag/17-safety-guardrails-and-prompt-injection.md), and Kubernetes policy in
+> [`kubernetes/28`](../kubernetes/28-runtime-security-and-policy.md). Chapters here link to them instead of repeating them.
+
+**Use it to defend.** Chapters describe mechanisms and what broke, and leave out working exploits. Test only systems you own or have written permission to test. Many checks are safe on staging and not on production, and say so.
+
+---
+
+## 1. The one-paragraph version
+
+Every attack step **needs** something and **gives** something. A chain works because each step gives exactly what the next one needs. So you don't have to fix everything: you have to make sure every path to what matters is
+broken at least once, preferably twice by controls that fail independently. The same dozen controls come up in nearly every incident ([chapter 12](12-breaking-the-chain.md) §3), and a planted fake credential catches many of the rest.
+
+---
+
+## 2. Reading order
+
+| If you want to… | Read |
+|---|---|
+| Understand the method | 00 → 01 → 12 |
+| Protect a web application or API | 00 → 04 → 02 → 03 → 08 |
+| Ship passkeys, OTP or SSO without a bypass | 08 → 09 → [`identity/01`](../identity/01-passwords-mfa-and-passkeys.md) |
+| Protect your pipeline and dependencies | 06 → 10 → 11 |
+| Protect cloud and Kubernetes | 01 → 07 → 11 |
+| Use AI agents, or build them into a product | 10 → 06 → [`ai-rag/17`](../ai-rag/17-safety-guardrails-and-prompt-injection.md) |
+| Start a security program in a small team | 12, then the chapters its plan links to |
+| Look up an incident | [`INCIDENTS.md`](INCIDENTS.md) |
+
+---
+
+## 3. Chapters
+
+| Doc | Topic | Main incidents |
+|---|---|---|
+| [`00-thinking-in-attack-chains.md`](00-thinking-in-attack-chains.md) | Capabilities, choke points, why severity scores mislead, a chain solver in Python | – |
+| [`01-ssrf-to-cloud-account-takeover.md`](01-ssrf-to-cloud-account-takeover.md) | SSRF, metadata services, role permissions, a safe fetcher | Capital One |
+| [`02-browser-chains-to-account-takeover.md`](02-browser-chains-to-account-takeover.md) | XSS, forgotten subdomains, OAuth redirects, reset poisoning, third-party scripts | polyfill.io, British Airways |
+| [`03-http-parsers-and-caches.md`](03-http-parsers-and-caches.md) | Request smuggling, proxy and app disagreement, cache poisoning and deception | Next.js middleware |
+| [`04-access-control-logic-and-races.md`](04-access-control-logic-and-races.md) | Object-level access, tenant isolation, race conditions, workflow bugs | First American, Optus |
+| [`05-code-execution-and-what-it-leaves-behind.md`](05-code-execution-and-what-it-leaves-behind.md) | Deserialization, what a hijacked process can reach, patch *and* rotate | React2Shell, ToolShell, Equifax |
+| [`06-ci-cd-and-package-supply-chain.md`](06-ci-cd-and-package-supply-chain.md) | CI triggers, tags, caches, worms, provenance | tj-actions, TanStack, Trivy, Shai-Hulud |
+| [`07-container-to-cluster-to-cloud.md`](07-container-to-cluster-to-cloud.md) | RBAC escalation, node roles, escapes, flat networks | IngressNightmare |
+| [`08-passkeys-otp-and-login-flows.md`](08-passkeys-otp-and-login-flows.md) | **OTP limits, half-logged-in state, passkey server checks, reset, account linking, SAML** | AuthQuake, Better Auth, GitLab, Retool |
+| [`09-identity-and-saas-chains.md`](09-identity-and-saas-chains.md) | Infostealers, vendor tokens, signing keys, device-code phishing, help desks | Snowflake, Salesloft Drift, Vercel, Okta |
+| [`10-ai-agents-and-developer-machines.md`](10-ai-agents-and-developer-machines.md) | Prompt injection as a link, exits, editor configuration, MCP | Cline, EchoLeak, IDEsaster |
+| [`11-cloud-control-plane-and-names.md`](11-cloud-control-plane-and-names.md) | Names others can claim, trust policies, IAM escalation, destructive attacks | Bybit, whoAMI, Codefinger |
+| [`12-breaking-the-chain.md`](12-breaking-the-chain.md) | Prioritizing, twelve controls, canaries, response order, **a 90-day plan** | Grafana Labs |
+| [`INCIDENTS.md`](INCIDENTS.md) | Every incident in one table: chain, missing link, lesson | |
+| [`LABS.md`](LABS.md) | Hands-on tasks and runnable code | |
+
+---
+
+## 4. How to read the facts
+
+Incident reports disagree and get corrected. Where accounts differ, or a figure is a claim by one party, the text says so. Attribution to countries or groups is that of the cited source. Version numbers and vendor defaults change, so check the linked advisory before acting on one.
+Facts are as of December 2026.
