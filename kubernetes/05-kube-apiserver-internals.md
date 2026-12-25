@@ -1858,9 +1858,9 @@ APF replaced the old `--max-requests-inflight` / `--max-mutating-requests-inflig
                       ▼
            ┌─────────────────────┐
            │ Execute when a seat │  request consumes seat(s) for its duration.
-           │ is available, else  │  LIST consumes MORE seats based on width; WATCH only until its initial burst is sent
-           │ wait in queue, else │  (object count estimate). Mutations consume 1.
-           │ 429 if queue full   │  When done, seats are released.
+           │ is available, else  │  LIST consumes MORE seats (object count estimate).
+           │ wait in queue, else │  WATCH holds its seat only until the initial burst.
+           │ 429 if queue full   │  Mutations consume 1. When done, seats are released.
            └─────────────────────┘
 ```
 
