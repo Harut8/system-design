@@ -547,7 +547,7 @@ apiserver_flowcontrol_dispatched_requests_total{flow_schema, priority_level}
 apiserver_flowcontrol_rejected_requests_total{flow_schema, priority_level, reason}
 apiserver_flowcontrol_current_inqueue_requests{flow_schema, priority_level}
 apiserver_flowcontrol_request_concurrency_in_use{priority_level}
-apiserver_flowcontrol_request_concurrency_limit{priority_level}
+apiserver_flowcontrol_nominal_limit_seats{priority_level}
 
 # 4. STORAGE — apiserver → etcd
 etcd_request_duration_seconds_bucket{operation, type}

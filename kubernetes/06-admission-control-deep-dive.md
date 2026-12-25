@@ -436,7 +436,7 @@ A contract you sign with the apiserver:
 
 ### 4.9 `timeoutSeconds`
 
-1–30 seconds, default 10. Cluster-wide, mutating webhooks together cannot exceed `--mutating-admission-webhook-timeout` (default not set, falls through to per-webhook). Empirically: **keep this at 5 or below**. Anything beyond 5s exhausts APF (API Priority and Fairness) seats and produces cascading rejections. Webhooks that need more than 5s are misdesigned — fetch nothing synchronously, cache aggressively, or move the work out-of-band.
+1–30 seconds, default 10. There is no cluster-wide webhook timeout flag; each webhook's `timeoutSeconds` applies on its own, and the request's overall deadline still bounds the total. Empirically: **keep this at 5 or below**. Anything beyond 5s exhausts APF (API Priority and Fairness) seats and produces cascading rejections. Webhooks that need more than 5s are misdesigned — fetch nothing synchronously, cache aggressively, or move the work out-of-band.
 
 ### 4.10 `matchPolicy`
 

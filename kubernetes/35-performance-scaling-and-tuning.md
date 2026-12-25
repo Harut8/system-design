@@ -913,7 +913,7 @@ spec:
 ```promql
 # How saturated is each priority level?
 apiserver_flowcontrol_request_concurrency_in_use{priority_level=""}
-apiserver_flowcontrol_dispatched_seats_total
+apiserver_flowcontrol_nominal_limit_seats{priority_level=""}
 
 # Are we queueing?
 apiserver_flowcontrol_current_inqueue_requests{priority_level=""}
@@ -2123,8 +2123,8 @@ sum by (priority_level, flow_schema) (
 apiserver_flowcontrol_current_inqueue_requests
 
 # Are seats saturated?
-apiserver_flowcontrol_dispatched_seats_total /
-apiserver_flowcontrol_request_concurrency_limit
+apiserver_flowcontrol_request_concurrency_in_use /
+apiserver_flowcontrol_nominal_limit_seats
 ```
 
 If a level is saturated, the FlowSchema mapped to that level has noisy traffic. Identify the FlowSchema → identify the user/SA → fix.
