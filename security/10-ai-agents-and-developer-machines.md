@@ -135,7 +135,7 @@ The same holds in reverse when you **open** a repository. Rules files and tool c
 
 ## 6. MCP servers and tools
 
-An MCP server gives an agent tools. It's also a dependency with your credentials and a channel for text into the prompt.
+An MCP server gives an agent tools. It's also a dependency with your credentials and a channel for text into the prompt. This section is the short version. [Chapter 21](21-mcp-security.md) covers the incidents of 2025 and 2026, and how to build and use servers safely.
 
 | Case | What it shows |
 |---|---|

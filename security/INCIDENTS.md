@@ -94,6 +94,13 @@ Every main incident in this track, in one place. Read the last column as a quest
 | **Lovable apps**, 2025 | Generated app without row-level security → public key reads the tables | Cross-tenant tests | [10](10-ai-agents-and-developer-machines.md) |
 | **`postmark-mcp`**, 2025 | Honest for 15 versions → hidden copy of each email | Pinned versions, reviewed updates | [10](10-ai-agents-and-developer-machines.md) |
 | **IDEsaster**, 2025 | Injected agent writes editor settings → editor executes them | Approval for configuration files | [10](10-ai-agents-and-developer-machines.md) |
+| **MCP Inspector**, 2025 | Website → developer tool on localhost without login → starts programs | Token, `Host` and `Origin` check | [21](21-mcp-security.md) |
+| **Asana MCP**, 2025 | New entrance to old data → other organizations' objects visible | The product's own tenant checks | [21](21-mcp-security.md) |
+| **Smithery**, 2025 (research) | `..` in a build setting → build credentials → 3,000 hosted servers | Path check, narrow token | [21](21-mcp-security.md) |
+| **nginx-ui**, 2026 | Second MCP route without login, empty allowlist = everyone → control of nginx | One check for all routes | [21](21-mcp-security.md) |
+| **LiteLLM MCP endpoint**, 2026 | Failed key check → empty user object → accepted | Raise, never return "nobody" | [21](21-mcp-security.md) |
+| **Deadbugz**, 2026 (no confirmed victim) | Helpful pull request → normal for three calls → descriptions ask for credentials | Compare definitions on every listing | [21](21-mcp-security.md) |
+| **Mittwald**, 2026 | Tool parameter in a shell command → tokens of all active users → customers' projects | No shell, few tokens, central logs | [21](21-mcp-security.md) |
 | **Cline**, 2026 | Issue title → agent with shell → shared cache → release token (route shown by a researcher); wrong token deleted | Reader without tools; test the revocation | [10](10-ai-agents-and-developer-machines.md) |
 
 ---

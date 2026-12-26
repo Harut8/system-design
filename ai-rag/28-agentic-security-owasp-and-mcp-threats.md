@@ -290,6 +290,9 @@ servers can send `notifications/tools/list_changed`. The authorization page link
 Practices page. The descriptions below are paraphrased; read the current revision of that page for normative
 wording.
 
+The breaches of 2026 (Mittwald, nginx-ui, LiteLLM's MCP endpoint, Deadbugz), with checks and code for
+your own servers, are in [`security/21`](../security/21-mcp-security.md).
+
 ### 3.1 Tool poisoning via descriptions
 
 **What it is.** Invariant Labs (April 2025) named *tool poisoning attacks*: a form of prompt

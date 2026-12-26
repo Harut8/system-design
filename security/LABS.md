@@ -33,6 +33,7 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 | [`mixups.py`](https://github.com/Harut8/system-design/blob/main/security/labs/mixups.py) | 13, 15, 16, 17 | Mixed-up users, ambiguous cache keys, rounding, a misdirected confirmation |
 | [`lookalikes.py`](https://github.com/Harut8/system-design/blob/main/security/labs/lookalikes.py) | 19 | Hashing, signing and caching that looks right, next to code that is |
 | [`passwords.py`](https://github.com/Harut8/system-design/blob/main/security/labs/passwords.py) | 20 | Why `==` fails, what salt does, and a check with Argon2id that renews old bcrypt values |
+| [`mcp_guard.py`](https://github.com/Harut8/system-design/blob/main/security/labs/mcp_guard.py) | 21 | Six mistakes from MCP incidents, next to versions that hold |
 
 ---
 
@@ -153,3 +154,10 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 1. Predict how many tries `guess_by_steps` needs for an 8-character secret. Then replace the comparison with `hmac.compare_digest` and explain why the method stops working.
 2. Measure Argon2id with 19, 64 and 256 MiB on your machine. How many logins at once fit into 2 GiB?
 3. Add the "wrapped SHA-1" format from chapter 20 §9 to `Passwords.check`, with a test for the wrong password first.
+
+## 21 — MCP security
+
+1. Fill in the table from chapter 21 §6 for the agent you use most. Which single server would you remove?
+2. In `mcp_guard.py`, change `fingerprint` to hash only the description. Which test fails, and what could a server do with that gap?
+3. Remove the check that a key list isn't empty. What does the door do now, and what did nginx-ui do?
+4. Add a tool that takes a file name and calls a program with it. Write the test with a name that starts with `-` first.

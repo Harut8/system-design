@@ -28,6 +28,7 @@ broken at least once, preferably twice by controls that fail independently. The 
 | Protect your pipeline and dependencies | 06 → 10 → 11 |
 | Protect cloud and Kubernetes | 01 → 07 → 11 |
 | Use AI agents, or build them into a product | 10 → 06 → [`ai-rag/17`](../ai-rag/17-safety-guardrails-and-prompt-injection.md) |
+| Build or connect MCP servers | 21 → 10 → [`identity/13`](../identity/13-mcp-and-agent-protocol-authorization.md) |
 | Move money, or take payments | 04 → 13 → 16 |
 | Store secrets for yourself or customers | 14 → 09 → [`identity/08`](../identity/08-storing-credentials-and-tokens-at-rest.md) |
 | Run servers and keep dependencies patched | 05 → 15 → 07 |
@@ -65,6 +66,7 @@ broken at least once, preferably twice by controls that fail independently. The 
 | [`18-what-the-public-archives-show.md`](18-what-the-public-archives-show.md) | **102 cloud breaches and 15,000 reports counted**, a Rails audit, which public repository answers what | Beacon, Zeabur, the poisoned customer record |
 | [`19-code-that-looks-secure.md`](19-code-that-looks-secure.md) | **Anti-patterns of hashing, signatures, caching, randomness, encryption**, with runnable code | RubyGems, Railway, Loom, Milk Sad, GitHub |
 | [`20-checking-passwords.md`](20-checking-passwords.md) | **Why `==` isn't enough**, salt, bcrypt, scrypt and Argon2id explained, migration, limits | LinkedIn, Adobe, Ashley Madison |
+| [`21-mcp-security.md`](21-mcp-security.md) | **MCP servers as API and as text source**: open doors, changing tools, stored tokens, false limits, with runnable code | Mittwald, nginx-ui, Deadbugz, Asana |
 | [`INCIDENTS.md`](INCIDENTS.md) | Every incident in one table: chain, missing link, lesson | |
 | [`LABS.md`](LABS.md) | Hands-on tasks and runnable code | |
 
@@ -72,5 +74,5 @@ broken at least once, preferably twice by controls that fail independently. The 
 
 ## 4. How to read the facts
 
-Incident reports disagree and get corrected. Chapters 13 to 20 are case files of recent events, some still under investigation, and rest partly on press and search summaries of the linked reports. Where accounts differ, or a figure is a claim by one party, the text says so. Attribution to countries or groups is that of the cited source. Version numbers and vendor defaults change, so check the linked advisory before acting on one.
+Incident reports disagree and get corrected. Chapters 13 to 21 are case files of recent events, some still under investigation, and rest partly on press and search summaries of the linked reports. Where accounts differ, or a figure is a claim by one party, the text says so. Attribution to countries or groups is that of the cited source. Version numbers and vendor defaults change, so check the linked advisory before acting on one.
 Facts are as of December 2026.
