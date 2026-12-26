@@ -138,7 +138,7 @@ These are all WooCommerce payment plugins, from 2026 advisories. The same mistak
 | Paymob, CVE-2026-87978 | One branch of the handler skipped the check | Three doors, two locks |
 | Redsys, CVE-2026-5050 | The signature was computed and **never compared** | It looks right in review |
 
-All fail in the same direction: **when something is missing, the answer is yes.** Even a perfect signature check leaves three questions open. This handler from [`payment_webhook.py`](https://github.com/Harut8/system-design/blob/main/security/labs/payment_webhook.py) answers them:
+[Chapter 22](22-api-keys-internal-secrets-and-webhooks.md) covers webhooks in general, for receivers and senders. All fail in the same direction: **when something is missing, the answer is yes.** Even a perfect signature check leaves three questions open. This handler from [`payment_webhook.py`](https://github.com/Harut8/system-design/blob/main/security/labs/payment_webhook.py) answers them:
 
 ```python
 def verify(secret, header, body, now):

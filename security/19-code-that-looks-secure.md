@@ -104,7 +104,7 @@ amount used: 1000 / amount signed: 1
 
 Forged SAML logins work this way: a genuine signed part, and an unsigned one that the application reads ([chapter 17](17-lessons-from-researchers-and-bug-bounties.md) §5). *Better:* the verifying function **returns** the verified data, and nothing else is in reach.
 
-**3b. An empty secret.** In April 2026, CVE-2026-41432 described a payment gateway for AI services. Its Stripe webhook secret was empty by default, and an HMAC with an empty key is something **anyone can compute**. Another 2026 advisory (PraisonAI) covers the variant "no secret configured, so skip the check". The comparison itself was correct in both.
+**3b. An empty secret.** ([Chapter 22](22-api-keys-internal-secrets-and-webhooks.md) has more of these, and internal keys.) In April 2026, CVE-2026-41432 described a payment gateway for AI services. Its Stripe webhook secret was empty by default, and an HMAC with an empty key is something **anyone can compute**. Another 2026 advisory (PraisonAI) covers the variant "no secret configured, so skip the check". The comparison itself was correct in both.
 
 ```python
 if not secret:

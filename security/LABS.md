@@ -34,6 +34,7 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 | [`lookalikes.py`](https://github.com/Harut8/system-design/blob/main/security/labs/lookalikes.py) | 19 | Hashing, signing and caching that looks right, next to code that is |
 | [`passwords.py`](https://github.com/Harut8/system-design/blob/main/security/labs/passwords.py) | 20 | Why `==` fails, what salt does, and a check with Argon2id that renews old bcrypt values |
 | [`mcp_guard.py`](https://github.com/Harut8/system-design/blob/main/security/labs/mcp_guard.py) | 21 | Six mistakes from MCP incidents, next to versions that hold |
+| [`service_keys.py`](https://github.com/Harut8/system-design/blob/main/security/labs/service_keys.py) | 22 | API key checks, signed calls between services, webhook secrets during rotation |
 
 ---
 
@@ -161,3 +162,10 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 2. In `mcp_guard.py`, change `fingerprint` to hash only the description. Which test fails, and what could a server do with that gap?
 3. Remove the check that a key list isn't empty. What does the door do now, and what did nginx-ui do?
 4. Add a tool that takes a file name and calls a program with it. Write the test with a name that starts with `-` first.
+
+## 22 — API keys, internal secrets, webhooks
+
+1. In `service_keys.py`, remove `target` from `_message`. Which test fails, and what would you do as the attacker?
+2. Run two copies of `InternalApi` and send the same signed call to both. Why does the second accept it? Fix it with a shared store.
+3. Give `verify_webhook` a list with one real and one empty secret, and remove the first check. Forge an event.
+4. Disable a test user in your own app and use their API key on five different routes.

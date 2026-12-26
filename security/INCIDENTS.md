@@ -68,6 +68,12 @@ Every main incident in this track, in one place. Read the last column as a quest
 | **Salesloft Drift**, 2025 | Vendor's repository → vendor's cloud → customers' tokens → Salesforce data → more keys | IP limits, scopes, no secrets in tickets | [09](09-identity-and-saas-chains.md) |
 | **Vercel**, 2026 | Small AI vendor → employee's workspace grant → readable environment variables | App allowlist, write-only secrets | [09](09-identity-and-saas-chains.md) |
 | **Device-code phishing**, 2026 | Victim approves on the real page → attacker registers a device → survives a reset | Block the flow; remove the device first | [09](09-identity-and-saas-chains.md) |
+| **Nacos**, 2021 | A user agent text means "internal" → no login | Identity by key, not by header | [22](22-api-keys-internal-secrets-and-webhooks.md) |
+| **Sourcegraph**, 2023 | Admin token in a public pull request → own account made admin → free API use | Narrow token, push protection | [22](22-api-keys-internal-secrets-and-webhooks.md) |
+| **BeyondTrust**, 2024 | Flaw elsewhere → API key found → other cloud account → customers' passwords reset | One key per purpose and account | [22](22-api-keys-internal-secrets-and-webhooks.md) |
+| **GitHub webhooks**, 2025–2026 | New delivery code puts the secret into a header → receivers' logs | Inspect real deliveries; sign with a private key | [22](22-api-keys-internal-secrets-and-webhooks.md) |
+| **Google keys and Gemini**, 2026 | Public Maps key, unrestricted → Gemini enabled in the project → same key opens it | Restrict keys, one project per purpose | [22](22-api-keys-internal-secrets-and-webhooks.md) |
+| **Unstract**, 2026 (no attack reported) | Default internal API key in the sample file → internal routes → other tenants' data | No default; refuse to start | [22](22-api-keys-internal-secrets-and-webhooks.md) |
 
 ---
 
