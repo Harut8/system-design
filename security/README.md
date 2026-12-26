@@ -28,6 +28,11 @@ broken at least once, preferably twice by controls that fail independently. The 
 | Protect your pipeline and dependencies | 06 → 10 → 11 |
 | Protect cloud and Kubernetes | 01 → 07 → 11 |
 | Use AI agents, or build them into a product | 10 → 06 → [`ai-rag/17`](../ai-rag/17-safety-guardrails-and-prompt-injection.md) |
+| Build an API, GraphQL or live updates | 04 → 24 → 23 → 27 |
+| Accept files from users | 25 → 01 → 05 |
+| Run a product with many customers in one database | 04 → 26 → 16 |
+| Sell something, send SMS, or pay for AI per call | 27 → 13 → 22 |
+| Build with React, Next.js or another full-stack framework | 02 → 28 → 03 |
 | Issue API keys, connect services, send or receive webhooks | 22 → 13 → [`identity/12`](../identity/12-workload-and-service-identity.md) |
 | Build or connect MCP servers | 21 → 10 → [`identity/13`](../identity/13-mcp-and-agent-protocol-authorization.md) |
 | Move money, or take payments | 04 → 13 → 16 |
@@ -69,6 +74,13 @@ broken at least once, preferably twice by controls that fail independently. The 
 | [`20-checking-passwords.md`](20-checking-passwords.md) | **Why `==` isn't enough**, salt, bcrypt, scrypt and Argon2id explained, migration, limits | LinkedIn, Adobe, Ashley Madison |
 | [`21-mcp-security.md`](21-mcp-security.md) | **MCP servers as API and as text source**: open doors, changing tools, stored tokens, false limits, with runnable code | Mittwald, nginx-ui, Deadbugz, Asana |
 | [`22-api-keys-internal-secrets-and-webhooks.md`](22-api-keys-internal-secrets-and-webhooks.md) | **API key validation, internal service keys, webhook secrets**, default secrets, trusted headers, rotation, with runnable code | BeyondTrust, Unstract, Milvus, GitHub webhooks, Google keys |
+| [`23-injection.md`](23-injection.md) | **Data that turns into instructions**: SQL beyond placeholders, ORM leaks, NoSQL, mass assignment, templates, XML, spreadsheets | MOVEit, Django, Confluence, CosmicSting |
+| [`24-apis-graphql-and-live-connections.md`](24-apis-graphql-and-live-connections.md) | **Every other entrance to the same data**: old versions, GraphQL, WebSockets, CORS, partner APIs | Dell, T-Mobile, Trello, Gitpod |
+| [`25-files-and-documents.md`](25-files-and-documents.md) | **Upload, unpack, convert, download**, and the isolated room for it | GitLab, WinRAR, Super Forms, Tika |
+| [`26-tenants-search-and-quiet-leaks.md`](26-tenants-search-and-quiet-leaks.md) | **Leaks through copies**: tenants, connections, jobs, search, logs, analytics, enumeration | Volkswagen, Meta, 23andMe, WhatsApp |
+| [`27-abuse-and-exhaustion.md`](27-abuse-and-exhaustion.md) | **Permitted requests that hurt**: slow patterns, bombs, SMS and AI bills, business logic, bots, limits | Cloudflare, Rapid Reset, Stack Overflow |
+| [`28-edges-browser-frameworks-and-cdn.md`](28-edges-browser-frameworks-and-cdn.md) | **Blurred lines**: server functions, prebuilt pages, mutation XSS, CDN origin, extensions, headers, defaults | React, webpack, Cyberhaven |
+| [`COVERAGE.md`](COVERAGE.md) | **345 topics, and where each is treated** | Look up a topic or review a feature |
 | [`INCIDENTS.md`](INCIDENTS.md) | Every incident in one table: chain, missing link, lesson | |
 | [`LABS.md`](LABS.md) | Hands-on tasks and runnable code | |
 
@@ -76,5 +88,5 @@ broken at least once, preferably twice by controls that fail independently. The 
 
 ## 4. How to read the facts
 
-Incident reports disagree and get corrected. Chapters 13 to 22 are case files of recent events, some still under investigation, and rest partly on press and search summaries of the linked reports. Where accounts differ, or a figure is a claim by one party, the text says so. Attribution to countries or groups is that of the cited source. Version numbers and vendor defaults change, so check the linked advisory before acting on one.
+Incident reports disagree and get corrected. Chapters 13 to 28 are case files of recent events, some still under investigation, and rest partly on press and search summaries of the linked reports. Where accounts differ, or a figure is a claim by one party, the text says so. Attribution to countries or groups is that of the cited source. Version numbers and vendor defaults change, so check the linked advisory before acting on one.
 Facts are as of December 2026.

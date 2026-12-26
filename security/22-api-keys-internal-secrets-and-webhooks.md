@@ -278,6 +278,8 @@ What a receiver has to do, in order:
 7. Answer quickly, work through a queue.
 8. For anything valuable, treat the event as a hint and **ask the sender's API** for the current state.
 
+**Events overtake each other.** "Cancelled" arrives, and *after it* a delayed "active" from earlier. Whoever simply writes the last one received gives a cancelled customer access again. Compare the event's own time or version with the stored one, and ignore older ones, or use point 8, which solves it completely.
+
 One secret per customer *and* point 6 go together. With a single secret for all, or without 6, one of your customers can write events for another. And a webhook that starts a deployment or a CI job is remote code execution with a signature in front, so protect it like one.
 
 ---

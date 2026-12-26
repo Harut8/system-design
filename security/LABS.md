@@ -35,6 +35,8 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 | [`passwords.py`](https://github.com/Harut8/system-design/blob/main/security/labs/passwords.py) | 20 | Why `==` fails, what salt does, and a check with Argon2id that renews old bcrypt values |
 | [`mcp_guard.py`](https://github.com/Harut8/system-design/blob/main/security/labs/mcp_guard.py) | 21 | Six mistakes from MCP incidents, next to versions that hold |
 | [`service_keys.py`](https://github.com/Harut8/system-design/blob/main/security/labs/service_keys.py) | 22 | API key checks, signed calls between services, webhook secrets during rotation |
+| [`injection.py`](https://github.com/Harut8/system-design/blob/main/security/labs/injection.py) | 23 | Sort order, stored names, filters, operators, extra fields, templates: careless and careful |
+| [`limits.py`](https://github.com/Harut8/system-design/blob/main/security/labs/limits.py) | 24–27 | Archives, tenants on a shared connection, search counts, attempts in a batch, slow patterns, idempotency keys |
 
 ---
 
@@ -169,3 +171,36 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 2. Run two copies of `InternalApi` and send the same signed call to both. Why does the second accept it? Fix it with a shared store.
 3. Give `verify_webhook` a list with one real and one empty secret, and remove the first check. Forge an event.
 4. Disable a test user in your own app and use their API key on five different routes.
+
+## 23 — Injection
+
+1. In `injection.py`, get the full reset token through `list_users_careless` alone, using only the order of the list. How many requests did it take?
+2. Add a filter `email__contains` to `search`. Which question can a stranger now ask?
+3. Give `greet` a template with `$name.__class__`. Predict the output first.
+
+## 24 — APIs, GraphQL, live connections
+
+1. Do the two-user test from chapter 24 §11 on one feature, for all eleven entrances. Write down those that don't exist.
+2. In `limits.py`, let two batches run at the same time against one `Budget`. What has to change for a real server with several processes?
+
+## 25 — Files
+
+1. Change `unpack` so that it trusts `entry.file_size`. Build an archive that gets through.
+2. Add support for TAR. Write the test with a link first.
+
+## 26 — Tenants, search, quiet leaks
+
+1. Remove the `finally` in `as_tenant`. Which test fails, and when would you have noticed in production?
+2. Extend `search` with categories and their counts. Write the test for what Bob mustn't learn.
+3. Make the list of copies for one kind of personal data in your product. Who deletes each?
+
+## 27 — Abuse and exhaustion
+
+1. Measure `(a+)+$` with 20, 22, 24 and 26 letters `a` followed by `b`. How long would 60 take?
+2. In `pay_once`, store the key in its own transaction before the payment. Which test fails?
+3. List your paid outside services and the most one stranger could spend in an hour.
+
+## 28 — The edges
+
+1. Write three tests for settings that would fail if an update changed a default.
+2. Search your finished build for one internal host name. How did it get there?

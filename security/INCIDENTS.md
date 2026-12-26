@@ -34,6 +34,35 @@ Every main incident in this track, in one place. Read the last column as a quest
 | **Next.js middleware**, 2025 | An outsider sets an internal header → login check is skipped | Authorization in the handler too | [03](03-http-parsers-and-caches.md) |
 | **ToolShell** (SharePoint), 2025 | Authentication bypass → code execution → machine keys stolen → return after the patch | Rotate keys after patching | [05](05-code-execution-and-what-it-leaves-behind.md) |
 | **React2Shell**, 2025 | Unsafe deserialization in a framework → code execution → cloud keys from the environment | Same-day patching, egress limits, no long-lived keys | [05](05-code-execution-and-what-it-leaves-behind.md) |
+| **Stack Overflow**, 2016 | 20,000 spaces in a post → slow pattern on the home page → site down | Length limit, plain function | [27](27-abuse-and-exhaustion.md) |
+| **Cloudflare**, 2019 | Slow pattern in a firewall rule → deployed worldwide at once → 27 minutes | Engine with guaranteed time, stages | [27](27-abuse-and-exhaustion.md) |
+| **GitHub**, 2012 | Extra form field `user_id` → key on another account → write access | List of permitted fields | [23](23-injection.md) |
+| **Kibana**, 2019 | Prototype pollution → process options → code execution, exploited | Reject unknown keys | [23](23-injection.md) |
+| **GitLab ExifTool**, 2021 | Upload without login → metadata removal chooses the parser by content → code execution | Conversion in isolation | [25](25-files-and-documents.md) |
+| **Twitter**, 2022 | Endpoint links phone or email to account → 5.4 million profiles | Same answer, mass limits | [26](26-tenants-search-and-quiet-leaks.md) |
+| **T-Mobile US**, 2023 | One API without proper authorization → 41 days → 37 million accounts | Authorization at the data, volume alarm | [24](24-apis-graphql-and-live-connections.md) |
+| **MOVEit**, 2023 | SQL injection → administrator token → code execution → extortion | Bound values, hashed tokens | [23](23-injection.md) |
+| **23andMe**, 2023 | Known passwords → about 14,000 accounts → 6.9 million relatives | Second factor, reach per account | [26](26-tenants-search-and-quiet-leaks.md) |
+| **Rapid Reset**, 2023 | HTTP/2 requests opened and cancelled → 398 million per second | Count begun work | [27](27-abuse-and-exhaustion.md) |
+| **Gitpod**, 2023 | WebSocket without origin check → workspace takeover | Check `Origin` | [24](24-apis-graphql-and-live-connections.md) |
+| **Confluence**, 2024 | Template injection without login → code execution within days | Fixed templates, quick patching | [23](23-injection.md) |
+| **Trello**, 2024 | Public lookup by email × 500 million → 15 million linked | Judge the whole set | [24](24-apis-graphql-and-live-connections.md) |
+| **Dell**, 2024 | Partner account → countable service tags → 49 million records (claimed) | Check the relation, limit objects | [24](24-apis-graphql-and-live-connections.md) |
+| **CosmicSting** (Magento), 2024 | XML entity → file read → code execution → 4,275 shops | No external entities | [23](23-injection.md) |
+| **webpack / Canvas**, 2024 | Harmless-looking HTML → DOM clobbering → script execution | Forbid `id`/`name`, Trusted Types | [28](28-edges-browser-frameworks-and-cdn.md) |
+| **Volkswagen**, 2024 | Open debug address → memory dump → cloud keys → 800,000 cars | Internal port, less data | [26](26-tenants-search-and-quiet-leaks.md) |
+| **Cyberhaven**, 2024 | Phished developer → changed browser extension → session cookies | Two-person release, bound sessions | [28](28-edges-browser-frameworks-and-cdn.md) |
+| **Copilot and GitHub**, 2025 | Briefly public → stored by the search engine → still readable when private | Rotate keys at once | [26](26-tenants-search-and-quiet-leaks.md) |
+| **WinRAR**, 2025 | Archive with climbing names → file in autostart | Check every name before writing | [25](25-files-and-documents.md) |
+| **Django**, 2025 | Request keys as filters → internal argument → SQL injection | Named filters | [23](23-injection.md) |
+| **WhatsApp**, 2025 | Contact lookup without a limit → 3.5 billion numbers | Mass limits | [26](26-tenants-search-and-quiet-leaks.md) |
+| **Apache Tika**, 2025 | XML in a PDF form → file read, internal requests | Isolated conversion, update the core | [23](23-injection.md), [25](25-files-and-documents.md) |
+| **React source exposure**, 2025 | Crafted call → server function returns its own code | No secrets in code | [28](28-edges-browser-frameworks-and-cdn.md) |
+| **OpenClaw**, 2026 | Website → local WebSocket → password guessed → agent takes orders | Origin, attempts limit | [24](24-apis-graphql-and-live-connections.md) |
+| **Gemini bill**, 2026 | Stolen key → $82,314 in two days | Hard stop, restricted key | [27](27-abuse-and-exhaustion.md) |
+| **Super Forms**, 2026 | Upload without login → web shell, 440,000 attempts reported | Storage that executes nothing | [25](25-files-and-documents.md) |
+| **Roundcube**, 2026 | Cleaning with text replacement → SQL injection before login, exploited | Bound values | [23](23-injection.md) |
+| **Workers AI**, 2026 | Input larger than the shared memory → parts of others' prompts in answers | Check sizes, clear between users | [26](26-tenants-search-and-quiet-leaks.md) |
 
 ---
 
@@ -212,6 +241,7 @@ Most of these had no attacker. Each is a weakness one could have used.
 - **The first link varies widely; the later ones hardly do.** Long-lived credentials, too-broad roles and unrestricted egress return again and again.
 - **Many of these involved no software vulnerability at all.** Access was granted, bought, borrowed or handed over.
 - **Second acts come from incomplete cleanup:** ToolShell, Trivy, Cline, device-code phishing.
+- **Many large leaks were made of permitted requests.** Dell, Trello, WhatsApp and Twitter: each answer was fine, all of them together weren't.
 - **Vendors are links.** For Drift, Vercel, Okta and Bybit, the affected companies' own systems weren't the entry point, or not the first one.
 - **The last component before the damage trusted the one before it.** The bank trusted the server, the signer trusted the request, the cache trusted its key.
 - **What worked is worth copying.** Grafana's planted key, npm versions pulled within hours (so a release delay protects you), and storage that never showed secrets again.
