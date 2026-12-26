@@ -6,7 +6,7 @@
 >
 > **THESIS:** in the cloud the API *is* the infrastructure, so whoever holds a session can change what your system is. Two weaknesses recur: a **human or
 > pipeline identity that can do more than its job**, and a **reference by name** (a bucket, an image, a repository) that someone else can claim. And the
-> largest theft on record shows a third: approval is worthless if the attacker controls what the approver *sees*.
+> Bybit theft shows a third: approval is worthless if the attacker controls what the approver *sees*.
 
 ---
 
@@ -42,7 +42,7 @@ The first is Bybit. The second is what happens to deleted buckets, renamed repos
 
 ## 1. Case study: Bybit, February 2025
 
-> **21 February 2025.** About $1.5 billion in Ethereum was stolen from the exchange Bybit, the largest known crypto theft. The FBI attributed it to North Korea. The smart contracts had no bug. Bybit's own systems weren't the entry point.
+> **21 February 2025.** About $1.5 billion in Ethereum was stolen from the exchange Bybit, the largest known crypto theft at the time (for the 2026 cases, see [chapter 13](13-money-banks-payments-and-crypto.md) §6). The FBI attributed it to North Korea. The smart contracts had no bug. Bybit's own systems weren't the entry point.
 
 Bybit used a multi-signature wallet from Safe{Wallet}: several people had to approve each transfer in Safe's web interface.
 

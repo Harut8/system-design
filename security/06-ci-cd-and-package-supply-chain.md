@@ -158,6 +158,14 @@ From September 2025 the pattern was automated. A **worm** in an npm package runs
 | Shai-Hulud 2.0, November 2025 | Moved to `preinstall`, so it runs even when the installation later fails. 796 packages by Datadog's count. Registered victims' machines as **self-hosted runners** to keep access |
 | "Mini Shai-Hulud", 2026 (including TanStack) | Stopped needing stored tokens: used OIDC from inside the pipeline |
 
+The same credentials also travel by other vehicles. Three from 2026:
+
+| Case | Vehicle | What it shows |
+|---|---|---|
+| **axios**, 31 March | The maintainer was invited to a fake Slack workspace and installed a "fix" that was a remote-control tool. Versions 1.14.1 and 0.30.4 then pulled in a new dependency with an install script | Live for only two to three hours: a release delay skips it. A **new transitive dependency in a patch release** deserves an alert |
+| **Bitwarden CLI**, 22 April | The npm publishing path of a security tool | [Chapter 14](14-password-managers-and-secret-stores.md) §4 |
+| **GitHub itself**, 18 May | A poisoned **Nx Console editor extension** took one employee's command-line token. About 4,300 internal repositories were copied within hours, and secrets extracted from 11 of them | Editor extensions update themselves and belong on the same list as packages. One person's token could read everything |
+
 Each wave adapted to the previous defense. Removing long-lived tokens is right, and it moved the attack to the place where short-lived ones are issued.
 
 ---
@@ -315,6 +323,8 @@ A cooldown means we don't install it. Without install scripts it doesn't run at 
 - GitHub Advisory GHSA-mrrh-fwg8-r2c3 (CVE-2025-30066): https://github.com/advisories/GHSA-mrrh-fwg8-r2c3
 - Nx, *S1ngularity postmortem*: https://nx.dev/blog/s1ngularity-postmortem
 - LiteLLM incident timeline: https://github.com/BerriAI/litellm/issues/24518
+- axios: https://openwall.com/lists/oss-security/2026/04/08/5 and https://securitylabs.datadoghq.com/articles/axios-npm-supply-chain-compromise
+- GitHub, May 2026: https://www.bleepingcomputer.com/news/security/github-says-hackers-breached-4-300-internal-repos-in-may-incident/
 - Datadog Security Labs, *Shai-Hulud 2.0*: https://securitylabs.datadoghq.com/articles/shai-hulud-2.0-npm-worm/
 - GitHub Docs, *Securely using pull_request_target*: https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target
 - GitHub Changelog, *Read-only Actions cache for untrusted triggers*: https://github.blog/changelog/2026-06-26-read-only-actions-cache-for-untrusted-triggers/

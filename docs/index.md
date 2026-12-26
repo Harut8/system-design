@@ -115,7 +115,7 @@ repository alongside them.
     bypasses, stolen SaaS tokens, AI agents, and Kubernetes. Includes an
     [incident index](security/INCIDENTS.md) and a 90-day plan.
 
-    [:octicons-arrow-right-24: 13 chapters](security/README.md)
+    [:octicons-arrow-right-24: 17 chapters](security/README.md)
 
 -   :material-hammer-wrench:{ .lg .middle } __Design Practice__
 

@@ -8,7 +8,7 @@ A learn-by-doing task sheet for this track. Every task ends in an observed value
 
 ## Setup
 
-Python 3.11+. Four of the labs use only the standard library; the login lab needs one package:
+Python 3.11+. All labs but one use only the standard library; the login lab needs one package:
 
 ```bash
 git clone https://github.com/Harut8/system-design.git
@@ -29,6 +29,8 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 | [`framing.py`](https://github.com/Harut8/system-design/blob/main/security/labs/framing.py) | 03 | Two parsers reading the same bytes differently |
 | [`coupon_race.py`](https://github.com/Harut8/system-design/blob/main/security/labs/coupon_race.py) | 04 | A single-use coupon redeemed 20 times, then once |
 | [`login_flow.py`](https://github.com/Harut8/system-design/blob/main/security/labs/login_flow.py) | 08 | OTP and passkey login, with one test per public incident |
+| [`payment_webhook.py`](https://github.com/Harut8/system-design/blob/main/security/labs/payment_webhook.py) | 13 | A webhook that fails closed and credits once |
+| [`mixups.py`](https://github.com/Harut8/system-design/blob/main/security/labs/mixups.py) | 13, 15, 16 | Mixed-up users, ambiguous cache keys, rounding |
 
 ---
 
@@ -100,3 +102,28 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 
 1. Create an access key with no permissions, put it in a CI secret, set up an alert, then use it. How long until someone is told, and does the message say where it was planted?
 2. Run the exercise from §6 with a timer.
+
+## 13 — Money
+
+1. In `payment_webhook.py`, remove `if not secret`. Which test fails? Explain how an outsider would use it.
+2. Remove `AND amount=? AND currency=?` and run the demo again. What does an order cost now?
+3. Move the `INSERT` into `events` *after* the `UPDATE`, in a separate transaction. Find an order of events in which a customer is credited twice, or never.
+4. Send an unsigned event to your own staging webhook.
+
+## 14 — Secret stores
+
+1. List every credential file on your laptop with the command in chapter 14 §10. Remove one, or make it short-lived.
+2. Replace your token-signing key in staging without logging anyone out.
+
+## 15 — Kernel, runtimes, libraries
+
+1. In `mixups.py`, find another pair of `(proof, message)` that `key_joined` confuses. Then try to do it with `key_framed`, and explain why it fails.
+2. Print the Brotli and OpenSSL versions inside your production image. Does your scanner list them?
+3. Read one published audit report using the six questions in chapter 15 §7. What was out of scope?
+
+## 16 — Concurrency, configuration, change
+
+1. Run `mixups.py`. Before that, predict which user gets which statement.
+2. Write the two-user test from chapter 16 §8 for one page of yours. Then add a global variable on purpose, and see it fail.
+3. Call every route of your staging system without logging in. How many answers surprised you?
+4. Fill in the fail-open/fail-closed table for five checks in your system.

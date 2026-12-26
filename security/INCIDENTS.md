@@ -12,7 +12,11 @@ Every main incident in this track, in one place. Read the last column as a quest
 4. [Pipelines and packages](#pipelines-and-packages)
 5. [AI agents and developer tools](#ai-agents-and-developer-tools)
 6. [Cloud and Kubernetes](#cloud-and-kubernetes)
-7. [What the tables show](#what-the-tables-show)
+7. [Banks, payments and crypto](#banks-payments-and-crypto)
+8. [Secret stores](#secret-stores)
+9. [Kernel, runtimes and libraries](#kernel-runtimes-and-libraries)
+10. [Concurrency, configuration and change](#concurrency-configuration-and-change)
+11. [What the tables show](#what-the-tables-show)
 
 ---
 
@@ -76,6 +80,8 @@ Every main incident in this track, in one place. Read the last column as a quest
 | **Shai-Hulud**, 2025 and later | Phished maintainer → package → tokens → more packages | Release age, install scripts off | [06](06-ci-cd-and-package-supply-chain.md) |
 | **Trivy → LiteLLM**, 2026 | Incomplete rotation → scanner's tags moved → publishing token of another project | Atomic rotation, scanner without secrets | [06](06-ci-cd-and-package-supply-chain.md) |
 | **TanStack**, 2026 | Fork PR → shared cache → trusted release job → malicious versions with valid provenance | Separate caches, release age | [06](06-ci-cd-and-package-supply-chain.md) |
+| **axios**, 2026 | Fake workspace invitation → maintainer's computer → new dependency with an install script | Release age, install scripts off | [06](06-ci-cd-and-package-supply-chain.md) |
+| **GitHub**, 2026 | Poisoned editor extension → one employee's token → 4,300 internal repositories | Extension allowlist, narrow tokens, alert on mass cloning | [06](06-ci-cd-and-package-supply-chain.md) |
 
 ---
 
@@ -103,10 +109,72 @@ Every main incident in this track, in one place. Read the last column as a quest
 
 ---
 
+## Banks, payments and crypto
+
+| Incident | Chain in one line | What would have broken it | Ch |
+|---|---|---|---|
+| **Revolut**, 2022 | Declined in one system, refunded in the other → repeated | Refund only against a capture | [13](13-money-banks-payments-and-crypto.md) |
+| **C&M Software / Pix**, 2025 | Bought employee access at a provider → payment orders in the banks' names | Two people, banks sign themselves, limits by hour | [13](13-money-banks-payments-and-crypto.md) |
+| **Balancer V2**, 2025 | Rounding in the user's favor → tiny balances → many steps in one transaction | Invariant tests on random sequences | [13](13-money-banks-payments-and-crypto.md) |
+| **Bithumb**, 2026 | Wrong unit in a promotion → credits beyond reserves | Credits from a funded budget account | [13](13-money-banks-payments-and-crypto.md) |
+| **Drift Protocol**, 2026 | Trust built over months → approvals nobody could read → fake collateral | Readable approvals that expire; delays | [13](13-money-banks-payments-and-crypto.md) |
+| **KelpDAO**, 2026 | Two data nodes compromised → others overloaded → failover → one verifier says yes | Several independent verifiers; stop on doubt | [13](13-money-banks-payments-and-crypto.md) |
+| **WooCommerce payment plugins**, 2026 | Missing signature or empty secret → order marked as paid | Fail closed | [13](13-money-banks-payments-and-crypto.md) |
+| **Payout APIs in India**, 2026 | Web server → bank API key → payouts past all checks | Separate payout service, limits at the bank | [13](13-money-banks-payments-and-crypto.md) |
+| **Binance**, 2026 (preliminary) | Fake interview → engineer's laptop → valid signing requests | Independent check of what is signed | [13](13-money-banks-payments-and-crypto.md) |
+
+---
+
+## Secret stores
+
+| Incident | Chain in one line | What would have broken it | Ch |
+|---|---|---|---|
+| **LastPass**, 2022 | Developer laptop → engineer's home computer → master password → vault backups | No path from personal devices; keys apart from backups | [14](14-password-managers-and-secret-stores.md) |
+| **Coupang**, 2025 | Leaver keeps a signing key → valid tokens for anyone | Non-exportable keys, rotation at offboarding | [14](14-password-managers-and-secret-stores.md) |
+| **Bitwarden CLI**, 2026 | npm publishing path → stealer on build servers, 90 minutes | Release age | [14](14-password-managers-and-secret-stores.md) |
+| **Zeabur**, 2026 | Plaintext admin credentials in a private repository → customers' variables | Short-lived credentials, write-only secrets | [14](14-password-managers-and-secret-stores.md) |
+| **1Password**, 2026 | Fake interview → SSH to the work computer → GitHub token → push deploys itself | Second reviewer; vault design limited the result | [14](14-password-managers-and-secret-stores.md) |
+
+---
+
+## Kernel, runtimes and libraries
+
+| Incident | Chain in one line | What would have broken it | Ch |
+|---|---|---|---|
+| **LangChain**, 2025 | Marker key inside user data → loaded as an object → environment secrets | Escape markers, allowlist of types | [15](15-kernel-runtimes-and-libraries.md) |
+| **Copy Fail**, 2026 | Any local user, also in a container → writes the shared page cache → root | Fast node patching, seccomp, VM boundary | [15](15-kernel-runtimes-and-libraries.md) |
+| **Langflow**, 2026 | Public endpoint accepts a flow definition → runs it | Accept an ID only; not on the internet | [15](15-kernel-runtimes-and-libraries.md) |
+| **LiteLLM**, 2026 | Invalid API key → SQL text → provider keys | Bound parameters; rotate after patching | [15](15-kernel-runtimes-and-libraries.md) |
+| **Liquid Network**, 2026 | Ambiguous cache key → proof check skipped → coins created | Lengths in the key | [15](15-kernel-runtimes-and-libraries.md) |
+| **Coldcard**, 2021–2026 | Build flag defined as 0 → software random numbers → guessable keys | A check of the linked binary | [15](15-kernel-runtimes-and-libraries.md) |
+| **Node2Shell**, 2026 | Brotli inside the runtime → memory write | Inventory of runtimes, supported versions | [15](15-kernel-runtimes-and-libraries.md) |
+
+---
+
+## Concurrency, configuration and change
+
+Most of these had no attacker. Each is a weakness one could have used.
+
+| Incident | Chain in one line | What would have broken it | Ch |
+|---|---|---|---|
+| **ChatGPT**, 2023 | Cancelled request → pooled connection keeps the answer → next user reads it | Close such connections; owner check on output | [16](16-concurrency-configuration-and-change.md) |
+| **Microsoft AI**, 2020–2023 | Sharing link for the whole storage account in a public repository | Short life, narrow path, read-only | [16](16-concurrency-configuration-and-change.md) |
+| **CrowdStrike**, 2024 | 21 fields defined, 20 supplied → every machine at once | Staged rollout of data | [16](16-concurrency-configuration-and-change.md) |
+| **Google Cloud**, 2025 | Empty fields in a policy → never-tested path → worldwide in seconds | Flag, stages, backoff | [16](16-concurrency-configuration-and-change.md) |
+| **Tea**, 2025 | Old bucket left open → ID photos | Retention that runs | [16](16-concurrency-configuration-and-change.md) |
+| **DynamoDB**, 2025 | Slow worker applies an old plan → another cleans it up → no address | Check and write in one step | [16](16-concurrency-configuration-and-change.md) |
+| **Cloudflare**, 2025 | Duplicate rows → file over the limit → proxy stops | Keep the last good file | [16](16-concurrency-configuration-and-change.md) |
+| **Moltbook**, 2026 | Row-level security off → public key reads and writes everything | Closed by default | [16](16-concurrency-configuration-and-change.md) |
+| **Lloyds**, 2026 | Two customers at the same moment → each other's transactions | Two-user tests, owner check | [16](16-concurrency-configuration-and-change.md) |
+| **ServiceNow, Salesforce guest users**, 2026 | Endpoint or guest user open → customer data | Hourly probe without login | [16](16-concurrency-configuration-and-change.md) |
+
+---
+
 ## What the tables show
 
 - **The first link varies widely; the later ones hardly do.** Long-lived credentials, too-broad roles and unrestricted egress return again and again.
 - **Many of these involved no software vulnerability at all.** Access was granted, bought, borrowed or handed over.
 - **Second acts come from incomplete cleanup:** ToolShell, Trivy, Cline, device-code phishing.
 - **Vendors are links.** For Drift, Vercel, Okta and Bybit, the affected companies' own systems weren't the entry point, or not the first one.
+- **The last component before the damage trusted the one before it.** The bank trusted the server, the signer trusted the request, the cache trusted its key.
 - **What worked is worth copying.** Grafana's planted key, npm versions pulled within hours (so a release delay protects you), and storage that never showed secrets again.
