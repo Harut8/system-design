@@ -283,7 +283,7 @@ List all subdomains, all with TLS. Short time, watch, increase, then `includeSub
 
 ## Sources
 
-**What this rests on:** advisories, companies' reports and press, read as search summaries. HackerOne reports are quoted by title. The shares claimed by security vendors (such as Zafran's) aren't independently checked.
+**What this rests on:** advisories, companies' reports and press, mostly read as search summaries. React's announcement we read directly, and the Next.js version was checked in the OSV database. HackerOne reports are quoted by title. The shares claimed by security vendors (such as Zafran's) aren't independently checked.
 
 - React: [CVE-2025-55183](https://nvd.nist.gov/vuln/detail/CVE-2025-55183), [React's announcement](https://react.dev/blog/2025/12/11/denial-of-service-and-source-code-exposure-in-react-server-components). Next.js: [CVE-2025-49826](https://vercel.com/changelog/cve-2025-49826)
 - Source maps: [Escape, on Apple](https://escape.tech/blog/apple-app-store-source-map-leak/), [InfoQ, on Claude Code](https://infoq.com/news/2026/04/claude-code-source-leak)

@@ -69,19 +69,21 @@ The specification version of 28 July 2026 changed some advice you'll find in old
 
 ## 2. Case study: Mittwald, November 2026
 
-Mittwald is a German web host. Its MCP server let customers manage hosting with an AI assistant. On 4 November 2026 the company noticed an intruder. It published a post-mortem on 25 November. What follows is from reports about it, as we couldn't open the original here.
+Mittwald is a German web host. Its MCP server let customers manage hosting with an AI assistant. On 4 November 2026 the company noticed an intruder. It published an unusually open post-mortem on 25 November, in German. This section follows it.
 
 | Step | What happened | What would have stopped it |
 |---|---|---|
 | 1 | One tool, a helper for SSH keys, put parameters such as the **comment** into a shell command. A crafted comment was a second command | Arguments as a list, no shell |
-| 2 | That gave code execution in the server's container. First probe reported on 21 October, use on 27 October | Outgoing connections only to the company's own API |
-| 3 | The server held **valid access and refresh tokens of every active user, employees included** | Tokens in a separate service, short-lived |
-| 4 | With those tokens the attacker used the normal API, as those users. The company counts 56 affected projects. Reports differ on how many were customers' and how many its own | Tokens limited to what the tool needs |
+| 2 | That gave code execution in the server's container. First test on 21 October, targeted use from 27 October. A tunnel to the outside made the work comfortable | Blocking outgoing traffic *wouldn't* have saved the tokens, the company says, since the tool's answer carried them out too. It would have cost the attacker time, and raised an alarm |
+| 3 | The server held **access and refresh tokens of every active user, employees included**, readable from the container. Several thousand were taken. Most had expired, a few hundred were valid | Tokens in a separate service, short-lived, so that one tool can't read all sessions |
+| 4 | With those tokens the attacker used the normal API, as those users. It created SSH users and API tokens, and copied configuration and credentials. The company counts 56 compromised projects. Copied data came mostly from its own | Tokens limited to what the tool needs |
 | 5 | Eight days passed. The server **ran outside the company's central logging and alerting**, and a new deployment had erased part of the traces | Logs leave the machine at once |
 
-After that, a second phase used a file-upload flaw in another system to plant a web shell.
+After that, a second phase used an unknown flaw in the Neos content system to plant a web shell on the company's website ([chapter 25](25-files-and-documents.md#1-upload-from-picture-to-web-shell)).
 
-Two details deserve attention. The server was reportedly built **largely with AI coding agents**, and the company called its own review process immature. And nothing here needed prompt injection. *No model was fooled.* Someone called a tool directly, as a program can.
+**What held** is as instructive. An employee's password had been obtained, but **the second factor was mandatory** for internal systems. The attacker changed a webhook address more than 2,000 times to reach internal services, and got little beyond version numbers, because **internal systems asked for a login too** ([chapter 22 §8](22-api-keys-internal-secrets-and-webhooks.md#8-sending-webhooks-youre-the-target-too)). After discovery on the morning of 4 November, the server was found, switched off and all tokens revoked within hours.
+
+Two details deserve attention. The server was built **largely with AI coding agents**, and the company writes that its review rules for such code weren't yet mature. The faulty function *deleted the private key it had just generated*. It served no purpose, and probably came from a test. No static check for commands built from text was in place. And nothing here needed prompt injection. *No model was fooled.* Someone called a tool directly, as a program can.
 
 > **The lesson.** We expected new attacks on MCP servers. The serious one was command injection, known since the 1990s, in a side project that held everybody's keys. **Ask of any MCP server: if it's taken over tonight, whose tokens are in it, and who notices?**
 
@@ -89,7 +91,7 @@ Two details deserve attention. The server was reportedly built **largely with AI
 
 ## 3. Doors left open: nginx-ui, LiteLLM, localhost
 
-**nginx-ui, CVE-2026-33032 (9.8).** This web interface for nginx added MCP on two routes. `/mcp` checked the login. `/mcp_message`, *the one that executes tools*, checked only a list of allowed IP addresses, and **an empty list meant everyone**. Opening a session on the first route still needed a secret, but **a second flaw (CVE-2026-27944) handed out backups with that secret inside**. Chained, an outsider could rewrite the web server's configuration. It was reported as exploited in March 2026. Sources disagree on the first safe version (2.3.4 or 2.3.6), so take the newest.
+**nginx-ui, CVE-2026-33032 (9.8).** This web interface for nginx added MCP on two routes. `/mcp` checked the login. `/mcp_message`, *the one that executes tools*, checked only a list of allowed IP addresses, and **an empty list meant everyone**. Opening a session on the first route still needed a secret, but **a second flaw (CVE-2026-27944) handed out backups with that secret inside**. Chained, an outsider could rewrite the web server's configuration. It was reported as exploited in March 2026. The advisory lists versions up to 2.3.5 as affected, though some reports name 2.3.4 as safe. Take the newest.
 
 **LiteLLM, CVE-2026-59822.** The gateway's MCP endpoint had a fallback for OAuth. When the key check failed, that path replaced the error with **an empty user object**, and the next step only asked whether there was a user. So any bearer value worked. Fixed in 1.84.0, and reported as exploited. We meet this library for a third time ([06](06-ci-cd-and-package-supply-chain.md), [15](15-kernel-runtimes-and-libraries.md)). As in chapter 15, the bug was in handling the *invalid* key.
 
@@ -432,7 +434,7 @@ It shows that text the model reads, or hints the client uses, changed after appr
 
 ## Sources
 
-**What this chapter rests on.** We read the specification, the official security guides and the OWASP cheat sheet in full text. The incident facts come from search summaries of the linked pages, some of them secondary, and from work cited in chapter 10. We couldn't open Mittwald's own post-mortem or the Deadbugz report. Check the linked advisory before you act on a version number.
+**What this chapter rests on.** We read the specification, the official security guides and the OWASP cheat sheet in full text. The incident facts come from search summaries of the linked pages, some of them secondary, and from work cited in chapter 10. Mittwald's section follows the company's own post-mortem, and the nginx-ui and LiteLLM versions were checked in the OSV database. We couldn't open the Deadbugz report. Check the linked advisory before you act on a version number.
 
 Specification and guides:
 

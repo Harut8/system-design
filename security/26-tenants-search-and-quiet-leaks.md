@@ -106,7 +106,7 @@ def as_tenant(connection, tenant):
         connection.tenant = None
 ```
 
-**Everything shared has this problem**: global variables in serverless functions that stay warm, thread-local memory in a pool, a data loader that lives too long, a buffer that isn't cleared. In October 2026, Cloudflare reported that an AI model on its platform had mixed *parts of other customers' prompts* into answers. It was triggered by extremely long inputs, larger than the shared memory pool. Summaries mention 155 answers. The cause was in the open-source engine SGLang.
+**Everything shared has this problem**: global variables in serverless functions that stay warm, thread-local memory in a pool, a data loader that lives too long, a buffer that isn't cleared. In October 2026, Cloudflare reported that **155 answers** from an AI model on its platform contained *data from other customers' requests*. A prompt longer than the memory pool was refused internally, but the open-source engine SGLang still reported "transfer complete", so the next machine read whatever the last customer had left there. Cloudflare knew that the pool was smaller than the advertised maximum, and expected an error. Its test had returned status 200, **and nobody had looked at the content**.
 
 ---
 
@@ -318,11 +318,11 @@ Stop it: switch off the function or cache. Preserve logs. Determine who saw whos
 
 ## Sources
 
-**What this rests on:** press, regulators' texts and advisories, read as search summaries. HackerOne reports are quoted by title. For §3 we found engineering articles, but no confirmed public incident.
+**What this rests on:** press, regulators' texts and advisories, read as search summaries, except Cloudflare's report, which we read in full. HackerOne reports are quoted by title. For §3 we found engineering articles, but no confirmed public incident.
 
 - Volkswagen: [heise](https://heise.de/-10220700), [The Register](https://www.theregister.com/2025/01/06/volkswagen_ev_data_exposed/), [Wiz](https://threats.wiz.io/all-incidents/volkswagen-data-leak-through-spring-boot-actuator-misconfiguration)
 - PostgreSQL, *Row Security Policies*: https://www.postgresql.org/docs/current/ddl-rowsecurity.html; pooling and RLS: [Bytebase](https://www.bytebase.com/blog/postgres-row-level-security-footguns/)
-- Cloudflare Workers AI: [Cloudflare's report](https://blog.cloudflare.com/kv-cache-exposure-remediation/) (number of answers from summaries)
+- Cloudflare Workers AI: [Cloudflare's report](https://blog.cloudflare.com/kv-cache-exposure-remediation/)
 - Copilot and GitHub: [Lasso](https://www.lasso.security/resources/lasso-uncovers-sensitive-private-github-repositories-exposed-in-microsoft-copilot), [TechCrunch](https://techcrunch.com/2025/02/26/thousands-of-exposed-github-repositories-now-private-can-still-be-accessed-through-copilot)
 - Facebook's passwords: [Irish authority, summary](https://dataprotection.ie/sites/default/files/uploads/2024-12/Meta-Decision-Summary-IN-19-4-1-EN.pdf), [Krebs](https://krebsonsecurity.com/2019/03/facebook-stored-hundreds-of-millions-of-user-passwords-in-plain-text-for-years/)
 - Tracking pixels: [FTC](https://www.ftc.gov/policy/advocacy-research/tech-at-ftc/2023/03/lurking-beneath-surface-hidden-impacts-pixel-tracking), [Davis Wright Tremaine](https://www.dwt.com/blogs/privacy--security-law-blog/2023/03/ftc-pixel-tracking-health-goodrx-betterhelp)

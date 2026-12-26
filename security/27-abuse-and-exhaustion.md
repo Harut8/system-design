@@ -320,7 +320,7 @@ It limited *open* streams. Cancelled ones no longer counted, but had caused work
 
 ## Sources
 
-**What this rests on:** companies' reports and press, read as search summaries. The $60 million is a statement by Twitter's owner, not audited. Measurements are ours, on one machine: ratios matter, not milliseconds.
+**What this rests on:** companies' reports and press, mostly read as search summaries. Cloudflare's two reports we read directly. The $60 million is a statement by Twitter's owner, not audited. Measurements are ours, on one machine: ratios matter, not milliseconds.
 
 - Cloudflare: [report](https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019). Stack Overflow: [ADTmag](https://adtmag.com/Blogs/Dev-Watch/2016/07/stack-overflow-crash.aspx)
 - Rapid Reset: [Google](https://cloud.google.com/blog/products/identity-security/google-cloud-mitigated-largest-ddos-attack-peaking-above-398-million-rps). MadeYouReset: [Cloudflare](https://blog.cloudflare.com/madeyoureset-an-http-2-vulnerability-thwarted-by-rapid-reset-mitigations)

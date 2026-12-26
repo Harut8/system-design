@@ -41,6 +41,7 @@ The classic, and still the most attacked: a file with *code* lands in a folder w
 
 - **Super Forms** for WordPress, CVE-2026-14894 (9.8): upload without login. Wordfence is quoted with over 440,000 blocked attempts.
 - **Divi Form Builder**, CVE-2026-5524: the list of permitted types came **from the request itself**. The attacker sent the rule along with the file.
+- **Neos**, a content system, unknown until November 2026: it processed uploads **before checking whether anyone was logged in**, its list of forbidden extensions missed `.phar`, and the web server executed such files in a public folder. *Three small mistakes, one web shell*, on the website of the hosting company Mittwald ([chapter 21 §2](21-mcp-security.md#2-case-study-mittwald-november-2026)).
 - In the archive: **Starbucks** ([506646](https://hackerone.com/reports/506646), web shell) and **Semrush** ([403417](https://hackerone.com/reports/403417), code execution through a *logo* for reports).
 
 Why checks fail:
@@ -198,8 +199,8 @@ The worker's features, by effect:
 
 | Control | Would have cut |
 |---|---|
-| Storage where nothing is executed, own names | Super Forms, Starbucks |
-| Type list on the server | Divi |
+| Storage where nothing is executed, own names | Super Forms, Neos, Starbucks |
+| Type list on the server, login before processing | Divi, Neos |
 | Conversion without network or secrets | GitLab, Flickr, TikTok, Tika, Visma |
 | Few formats enabled in the libraries | GitLab, ImageMagick |
 | Checked names, counted bytes | WinRAR, bombs |
@@ -294,9 +295,10 @@ Between quarantine and release, for the protection of the *recipients*. With a h
 
 ## Sources
 
-**What this rests on:** advisories and press read as search summaries. HackerOne reports are quoted by title from a public archive. Numbers from the lab are our own.
+**What this rests on:** advisories and press read as search summaries. The Neos case is from Mittwald's own report. HackerOne reports are quoted by title from a public archive. Numbers from the lab are our own.
 
 - Super Forms: [summary](https://mallory.ai/vulnerabilities/CVE-2026-14894), [on the number of attempts](https://securityarsenal.com/blog/cve-2026-14894-super-forms-arbitrary-file-upload-under-active-exploitation-440000-attack-attempts-target-wordpress-sites) (secondary; we didn't find the original)
+- Neos: [Mittwald's post-mortem (German)](https://www.mittwald.de/blog/mittwald/postmortem-wie-ein-angreifer-ueber-unseren-mcp-server-und-neos-eindrang)
 - GitLab: [Rapid7](https://www.rapid7.com/blog/post/ra-cve-2021-22205-analysis/), [CERT-EU](https://www.cert.europa.eu/publications/security-advisories/2021-060/), [NVD](https://nvd.nist.gov/vuln/detail/CVE-2021-22205)
 - WinRAR: [NVD](https://nvd.nist.gov/vuln/detail/CVE-2025-8088), [Qualys](https://threatprotect.qualys.com/2025/08/11/winrar-path-traversal-vulnerability-exploited-in-the-wild-cve-2025-8088/)
 - Apache Tika: [NVD](https://nvd.nist.gov/vuln/detail/CVE-2025-66516)

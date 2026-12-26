@@ -61,8 +61,9 @@ Every main incident in this track, in one place. Read the last column as a quest
 | **OpenClaw**, 2026 | Website → local WebSocket → password guessed → agent takes orders | Origin, attempts limit | [24](24-apis-graphql-and-live-connections.md) |
 | **Gemini bill**, 2026 | Stolen key → $82,314 in two days | Hard stop, restricted key | [27](27-abuse-and-exhaustion.md) |
 | **Super Forms**, 2026 | Upload without login → web shell, 440,000 attempts reported | Storage that executes nothing | [25](25-files-and-documents.md) |
+| **Neos**, 2026 | Upload processed before login → `.phar` not on the list → web shell | Login first, storage that executes nothing | [25](25-files-and-documents.md) |
 | **Roundcube**, 2026 | Cleaning with text replacement → SQL injection before login, exploited | Bound values | [23](23-injection.md) |
-| **Workers AI**, 2026 | Input larger than the shared memory → parts of others' prompts in answers | Check sizes, clear between users | [26](26-tenants-search-and-quiet-leaks.md) |
+| **Workers AI**, 2026 | Input larger than the memory pool → refused, but reported as done → others' data in 155 answers | Test the content, not only the status | [26](26-tenants-search-and-quiet-leaks.md) |
 
 ---
 
