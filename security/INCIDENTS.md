@@ -187,6 +187,9 @@ Most of these had no attacker. Each is a weakness one could have used.
 | **Railway**, 2026 | CDN switched on by mistake → pages of logged-in users | Same | [19](19-code-that-looks-secure.md) |
 | **Loom**, 2023 | Session cookies cached for one second → wrong accounts | Same | [19](19-code-that-looks-secure.md) |
 | **Milk Sad**, 2023 | Wallet keys from the clock → all of them can be tried | A secure random source | [19](19-code-that-looks-secure.md) |
+| **LinkedIn**, 2012 | SHA-1 without salt → one word list for all users | Salt and a slow hash | [20](20-checking-passwords.md) |
+| **Adobe**, 2013 | Passwords encrypted with one key → equal ones visible | Hash, never encrypt | [20](20-checking-passwords.md) |
+| **Ashley Madison**, 2015 | bcrypt, but an MD5 copy beside it → over 11 million cracked | Remove every weak copy | [20](20-checking-passwords.md) |
 | **New York taxis**, 2014 | Hash of few possible numbers → all reversed | Random IDs | [19](19-code-that-looks-secure.md) |
 
 ---

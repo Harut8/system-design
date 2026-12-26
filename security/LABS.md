@@ -8,7 +8,7 @@ A learn-by-doing task sheet for this track. Every task ends in an observed value
 
 ## Setup
 
-Python 3.11+. All labs but one use only the standard library; the login lab needs one package:
+Python 3.11+. Most labs use only the standard library; the login and password labs need a few packages:
 
 ```bash
 git clone https://github.com/Harut8/system-design.git
@@ -32,6 +32,7 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 | [`payment_webhook.py`](https://github.com/Harut8/system-design/blob/main/security/labs/payment_webhook.py) | 13 | A webhook that fails closed and credits once |
 | [`mixups.py`](https://github.com/Harut8/system-design/blob/main/security/labs/mixups.py) | 13, 15, 16, 17 | Mixed-up users, ambiguous cache keys, rounding, a misdirected confirmation |
 | [`lookalikes.py`](https://github.com/Harut8/system-design/blob/main/security/labs/lookalikes.py) | 19 | Hashing, signing and caching that looks right, next to code that is |
+| [`passwords.py`](https://github.com/Harut8/system-design/blob/main/security/labs/passwords.py) | 20 | Why `==` fails, what salt does, and a check with Argon2id that renews old bcrypt values |
 
 ---
 
@@ -146,3 +147,9 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 1. Run `lookalikes.py`, cover the right-hand version, and write it yourself.
 2. In `make_role_lookups`, add a user role that depends on a feature flag. Which test do you need first?
 3. Write the five signature tests from chapter 19 §10 for one endpoint of yours. Which one passes by accident?
+
+## 20 — Checking passwords
+
+1. Predict how many tries `guess_by_steps` needs for an 8-character secret. Then replace the comparison with `hmac.compare_digest` and explain why the method stops working.
+2. Measure Argon2id with 19, 64 and 256 MiB on your machine. How many logins at once fit into 2 GiB?
+3. Add the "wrapped SHA-1" format from chapter 20 §9 to `Passwords.check`, with a test for the wrong password first.

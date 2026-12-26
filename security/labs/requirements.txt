@@ -1,2 +1,4 @@
-# Only login_flow.py needs this; the other labs use the standard library.
+# Only login_flow.py and passwords.py need these; the other labs use the standard library.
 webauthn==3.1.0
+argon2-cffi==25.1.0
+bcrypt==5.1.0

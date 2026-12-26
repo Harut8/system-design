@@ -75,7 +75,7 @@ One processor core in plain Python managed almost three million hashes per secon
 
 *Better:* HMAC with a key kept elsewhere, or a random ID.
 
-**2b. A fast hash for passwords.** One scrypt computation with OWASP's recommended settings took 0.28 seconds in the same test. Compare this with three million per second. That difference is the whole protection when the table leaks.
+**2b. A fast hash for passwords.** One scrypt computation with OWASP's recommended settings took 0.28 seconds in the same test. Compare this with three million per second. That difference is the whole protection when the table leaks. [Chapter 20](20-checking-passwords.md) explains step by step how bcrypt and Argon2id do it, and why `==` isn't a password check.
 
 **2c. Secret plus message.** `sha256(secret + message)` looks like a signature. With SHA-256, whoever has one valid value can *append* text and compute the new value without knowing the secret (length extension). Use `hmac.new(key, message, sha256)`: one line, made for this.
 

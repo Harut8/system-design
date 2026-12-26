@@ -94,6 +94,7 @@ The NIST SP 800-63B-4 rules, which reversed a decade of folklore:
 - **Rate-limit** failed attempts per account and per source (§8).
 
 Storage (detail in [ch 08](08-storing-credentials-and-tokens-at-rest.md)): a **slow, salted, memory-hard** hash.
+Why `==` fails and what bcrypt and Argon2id do inside: [`security/20`](../security/20-checking-passwords.md).
 Argon2id first (OWASP minimum: 19 MiB memory, 2 iterations, parallelism 1), scrypt second, bcrypt for legacy
 (cost ≥ 10, and mind its 72-byte input limit), PBKDF2-HMAC-SHA256 with 600,000 iterations where FIPS mandates it.
 Never MD5, SHA-1 or SHA-256 alone; a GPU computes billions of those per second.
