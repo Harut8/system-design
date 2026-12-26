@@ -149,7 +149,7 @@ Where the money is:
 - **Hidden sub-states**: an account that exists for a moment before its role is set, a session valid before MFA is recorded, an email change that sends
   the confirmation to one address while storing another.
 
-The third kind needs no "limit" at all, just an object that is briefly in a state nobody designed.
+The third kind needs no "limit" at all, just an object that is briefly in a state nobody designed. GitLab's email race in [chapter 17](17-lessons-from-researchers-and-bug-bounties.md) §4 is the best public example, with code to run.
 
 ---
 

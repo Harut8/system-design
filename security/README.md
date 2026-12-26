@@ -32,6 +32,8 @@ broken at least once, preferably twice by controls that fail independently. The 
 | Store secrets for yourself or customers | 14 → 09 → [`identity/08`](../identity/08-storing-credentials-and-tokens-at-rest.md) |
 | Run servers and keep dependencies patched | 05 → 15 → 07 |
 | Prevent leaks and outages that need no attacker | 16 → 04 → 11 |
+| Review code that hashes, signs or caches | 19 → 04 → 03 |
+| Learn from bug reports and public archives | 17 → 18 |
 | Start a security program in a small team | 12, then the chapters its plan links to |
 | Look up an incident | [`INCIDENTS.md`](INCIDENTS.md) |
 
@@ -58,6 +60,9 @@ broken at least once, preferably twice by controls that fail independently. The 
 | [`14-password-managers-and-secret-stores.md`](14-password-managers-and-secret-stores.md) | Where vaults are open, signing keys, "zero knowledge" tested | LastPass, 1Password, Bitwarden CLI, Coupang |
 | [`15-kernel-runtimes-and-libraries.md`](15-kernel-runtimes-and-libraries.md) | Kernel bugs under containers, runtime copies, AI libraries, cache keys, **how to read an audit** | Copy Fail, Node2Shell, LiteLLM, Langflow, vLLM, Coldcard |
 | [`16-concurrency-configuration-and-change.md`](16-concurrency-configuration-and-change.md) | Customers seeing each other, races in automation, data pushed everywhere, open settings | Lloyds, ChatGPT, DynamoDB, CrowdStrike, Cloudflare |
+| [`17-lessons-from-researchers-and-bug-bounties.md`](17-lessons-from-researchers-and-bug-bounties.md) | PortSwigger research and disclosed HackerOne reports, sorted by the mistake | Valve, GitLab email race, SAML "Fragile Lock", HTTP Terminator |
+| [`18-what-the-public-archives-show.md`](18-what-the-public-archives-show.md) | **102 cloud breaches and 15,000 reports counted**, a Rails audit, which public repository answers what | Beacon, Zeabur, the poisoned customer record |
+| [`19-code-that-looks-secure.md`](19-code-that-looks-secure.md) | **Anti-patterns of hashing, signatures, caching, randomness, encryption**, with runnable code | RubyGems, Railway, Loom, Milk Sad, GitHub |
 | [`INCIDENTS.md`](INCIDENTS.md) | Every incident in one table: chain, missing link, lesson | |
 | [`LABS.md`](LABS.md) | Hands-on tasks and runnable code | |
 
@@ -65,5 +70,5 @@ broken at least once, preferably twice by controls that fail independently. The 
 
 ## 4. How to read the facts
 
-Incident reports disagree and get corrected. Chapters 13 to 16 are case files of recent events, some still under investigation, and rest partly on press and search summaries of the linked reports. Where accounts differ, or a figure is a claim by one party, the text says so. Attribution to countries or groups is that of the cited source. Version numbers and vendor defaults change, so check the linked advisory before acting on one.
+Incident reports disagree and get corrected. Chapters 13 to 19 are case files of recent events, some still under investigation, and rest partly on press and search summaries of the linked reports. Where accounts differ, or a figure is a claim by one party, the text says so. Attribution to countries or groups is that of the cited source. Version numbers and vendor defaults change, so check the linked advisory before acting on one.
 Facts are as of December 2026.

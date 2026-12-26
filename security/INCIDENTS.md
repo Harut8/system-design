@@ -16,7 +16,8 @@ Every main incident in this track, in one place. Read the last column as a quest
 8. [Secret stores](#secret-stores)
 9. [Kernel, runtimes and libraries](#kernel-runtimes-and-libraries)
 10. [Concurrency, configuration and change](#concurrency-configuration-and-change)
-11. [What the tables show](#what-the-tables-show)
+11. [Researchers, bug bounties and lookalike code](#researchers-bug-bounties-and-lookalike-code)
+12. [What the tables show](#what-the-tables-show)
 
 ---
 
@@ -167,6 +168,26 @@ Most of these had no attacker. Each is a weakness one could have used.
 | **Moltbook**, 2026 | Row-level security off → public key reads and writes everything | Closed by default | [16](16-concurrency-configuration-and-change.md) |
 | **Lloyds**, 2026 | Two customers at the same moment → each other's transactions | Two-user tests, owner check | [16](16-concurrency-configuration-and-change.md) |
 | **ServiceNow, Salesforce guest users**, 2026 | Endpoint or guest user open → customer data | Hourly probe without login | [16](16-concurrency-configuration-and-change.md) |
+
+---
+
+## Researchers, bug bounties and lookalike code
+
+| Case | Chain in one line | What would have broken it | Ch |
+|---|---|---|---|
+| **Valve and Smart2Pay**, 2021 | Fields signed without separators → amount read differently | Unambiguous encoding | [17](17-lessons-from-researchers-and-bug-bounties.md) |
+| **GitLab email race**, 2022 | Two address changes at once → confirmation for a foreign address arrives | One row per confirmation | [17](17-lessons-from-researchers-and-bug-bounties.md) |
+| **GitHub, email parsing**, 2024 | Two readings of an address → verified at a foreign domain → "zero trust" opens | No access by email domain | [17](17-lessons-from-researchers-and-bug-bounties.md) |
+| **HackerOne session cookie**, 2019 | Cookie pasted into a comment → confidential reports read | Sessions bound to the device | [17](17-lessons-from-researchers-and-bug-bounties.md) |
+| **Mars password reset**, 2025 | Browser told the server the code was right | Server-side record of the check | [17](17-lessons-from-researchers-and-bug-bounties.md) |
+| **Beacon**, 2026 | Key in public JavaScript → backups → all customer data | Scan the build, small roles | [18](18-what-the-public-archives-show.md) |
+| **Zeabur**, 2026 | Leaked app key → private configuration repository → all regions | No secrets in repositories | [18](18-what-the-public-archives-show.md) |
+| **Poisoned customer record**, 2026 | Support form → workflow input → shell → administrator | Input as variable, small deploy role | [18](18-what-the-public-archives-show.md) |
+| **RubyGems**, 2026 | New API key in the answer, no `private` → CDN hands it to others | `private, no-store` by default | [19](19-code-that-looks-secure.md) |
+| **Railway**, 2026 | CDN switched on by mistake → pages of logged-in users | Same | [19](19-code-that-looks-secure.md) |
+| **Loom**, 2023 | Session cookies cached for one second → wrong accounts | Same | [19](19-code-that-looks-secure.md) |
+| **Milk Sad**, 2023 | Wallet keys from the clock → all of them can be tried | A secure random source | [19](19-code-that-looks-secure.md) |
+| **New York taxis**, 2014 | Hash of few possible numbers → all reversed | Random IDs | [19](19-code-that-looks-secure.md) |
 
 ---
 

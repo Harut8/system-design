@@ -197,6 +197,8 @@ It's chapter 03's theme in another protocol: the thing verified isn't the thing 
 For your app: never write SAML validation yourself; treat the library as critical and patch it within a day; use OIDC for new integrations when the customer allows it; and scope every connection, so that a customer's identity provider can assert **only users in that customer's organization**. Without the last one, the least
 careful customer's IdP can log in as anyone in your product.
 
+Newer signature bypasses in Ruby and PHP libraries (December 2025) are in [chapter 17](17-lessons-from-researchers-and-bug-bounties.md) §5, and the second-factor mistakes that get reported most in [chapter 18](18-what-the-public-archives-show.md) §4.
+
 ---
 
 ## 8. Case study: Retool, 2023, where "MFA" became one factor

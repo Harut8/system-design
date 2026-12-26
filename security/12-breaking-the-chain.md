@@ -95,7 +95,7 @@ Every row is a control that would have broken or limited real incidents in this 
 
 If you can do only five, take **4, 7, 8, 9 and 11**. They're cheap, and they each cover a different kind of chain. Then 1, 2 and 3, which are more work and have the widest effect.
 
-Chapters 13 to 16 add recent cases to the same rows, and three controls that matter when no login is broken: **check each payment against a record the caller didn't write** ([13](13-money-banks-payments-and-crypto.md)), **compare the data's owner with the session's user on the way out**, and **roll out data in stages like code** ([16](16-concurrency-configuration-and-change.md)).
+Chapters 13 to 19 add recent cases to the same rows, and three controls that matter when no login is broken: **check each payment against a record the caller didn't write** ([13](13-money-banks-payments-and-crypto.md)), **compare the data's owner with the session's user on the way out**, and **roll out data in stages like code** ([16](16-concurrency-configuration-and-change.md)).
 
 Compare what's missing from the table: web application firewalls, more scanners, longer passwords. They have uses. They seldom broke the chains described here.
 

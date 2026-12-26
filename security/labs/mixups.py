@@ -1,4 +1,4 @@
-"""Three ways to give one person another person's result (chapters 13, 14 and 16)."""
+"""Four ways to give one person another person's result (chapters 13, 15, 16 and 17)."""
 
 import asyncio
 import contextvars
@@ -66,6 +66,29 @@ def convert(amount: int, rate_num: int, rate_den: int, *, favour_house: bool) ->
     return product // rate_den if favour_house else -(-product // rate_den)
 
 
+# 4. A confirmation email assembled from two sources
+class Account:
+    pending_email = ""
+
+
+async def change_email_two_sources(account: Account, email: str, outbox: list) -> None:
+    account.pending_email = email
+    await asyncio.sleep(0)  # the mail is rendered later, by a worker
+    outbox.append({"to": email, "link_confirms": account.pending_email})  # argument + fresh read
+
+
+async def change_email_one_record(account: Account, email: str, outbox: list) -> None:
+    request = {"to": email, "link_confirms": email}  # one row, never edited afterwards
+    await asyncio.sleep(0)
+    outbox.append(dict(request))
+
+
+async def change_twice_at_once(handler) -> list[dict]:
+    account, outbox = Account(), []
+    await asyncio.gather(*(handler(account, e, outbox) for e in ("me@mine.example", "ceo@corp.example")))
+    return outbox
+
+
 if __name__ == "__main__":
     print("shared variable: ", asyncio.run(two_at_once(statement_shared)))
     print("context variable:", asyncio.run(two_at_once(statement_isolated)))
@@ -80,3 +103,6 @@ if __name__ == "__main__":
     for name, house in ("round up", False), ("round down", True):
         got = sum(convert(1, 1, 150, favour_house=house) for _ in range(15_000))
         print(f"{name}: paid 15000 A, received {got} B, fair value {15_000 // 150} B")
+
+    for name, handler in ("two sources", change_email_two_sources), ("one record", change_email_one_record):
+        print(f"{name}:", asyncio.run(change_twice_at_once(handler))[0])

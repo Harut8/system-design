@@ -191,7 +191,8 @@ the chain continues into account takeover.
 
 ## 8. Breaking the chains
 
-**1. HTTP/2 or HTTP/3 to the origin**, wherever your CDN and load balancer support it. This removes the ambiguity instead of filtering it.
+**1. HTTP/2 or HTTP/3 to the origin**, wherever your CDN and load balancer support it. This removes the ambiguity instead of filtering it. By PortSwigger's 2025 survey,
+HAProxy, F5, Google Cloud, Imperva and Cloudflare could do it, while nginx, Akamai, CloudFront and Fastly couldn't at that time, so check the current state. HTTP/2 only at the edge, translated down behind it, is *worse* than HTTP/1.1 all the way.
 
 **2. Reject ambiguity; don't repair it.** Enable strict or normalized parsing on the front end (for AWS ALB, `routing.http.desync_mitigation_mode`
 set to `strictest`; for HAProxy and nginx, stay current). The checks in the lab's `strict()` are the ones to look for:

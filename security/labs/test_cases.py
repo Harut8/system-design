@@ -93,6 +93,14 @@ class Mixups(unittest.TestCase):
             got = sum(mixups.convert(size, 1, 150, favour_house=True) for _ in range(n))
             self.assertLessEqual(got, mixups.convert(size * n, 1, 150, favour_house=True))
 
+    def test_confirmation_mail_from_two_sources_confirms_someone_elses_address(self):
+        mails = asyncio.run(mixups.change_twice_at_once(mixups.change_email_two_sources))
+        self.assertEqual(mails[0], {"to": "me@mine.example", "link_confirms": "ceo@corp.example"})
+
+    def test_confirmation_mail_from_one_record_is_consistent(self):
+        for mail in asyncio.run(mixups.change_twice_at_once(mixups.change_email_one_record)):
+            self.assertEqual(mail["to"], mail["link_confirms"])
+
     def test_negative_amount_refused(self):
         with self.assertRaises(ValueError):
             mixups.convert(-1, 1, 1, favour_house=True)

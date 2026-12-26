@@ -30,7 +30,8 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 | [`coupon_race.py`](https://github.com/Harut8/system-design/blob/main/security/labs/coupon_race.py) | 04 | A single-use coupon redeemed 20 times, then once |
 | [`login_flow.py`](https://github.com/Harut8/system-design/blob/main/security/labs/login_flow.py) | 08 | OTP and passkey login, with one test per public incident |
 | [`payment_webhook.py`](https://github.com/Harut8/system-design/blob/main/security/labs/payment_webhook.py) | 13 | A webhook that fails closed and credits once |
-| [`mixups.py`](https://github.com/Harut8/system-design/blob/main/security/labs/mixups.py) | 13, 15, 16 | Mixed-up users, ambiguous cache keys, rounding |
+| [`mixups.py`](https://github.com/Harut8/system-design/blob/main/security/labs/mixups.py) | 13, 15, 16, 17 | Mixed-up users, ambiguous cache keys, rounding, a misdirected confirmation |
+| [`lookalikes.py`](https://github.com/Harut8/system-design/blob/main/security/labs/lookalikes.py) | 19 | Hashing, signing and caching that looks right, next to code that is |
 
 ---
 
@@ -127,3 +128,21 @@ cd system-design/security/labs && python3 -m venv .venv && .venv/bin/pip install
 2. Write the two-user test from chapter 16 §8 for one page of yours. Then add a global variable on purpose, and see it fail.
 3. Call every route of your staging system without logging in. How many answers surprised you?
 4. Fill in the fail-open/fail-closed table for five checks in your system.
+
+## 17 — Researchers and bug bounties
+
+1. In `mixups.py`, run the confirmation example. Then design the table for email confirmations so that the mistake can't be written.
+2. Pick one report from chapter 17 §2 or §3 and answer the four questions of §1 for your own system.
+3. Call the last step of your password reset without the middle one.
+
+## 18 — Public archives
+
+1. Take ten entries from the AWS incident catalog and sort them yourself. Where do you disagree with the chapter's groups?
+2. Search `data.csv` for a feature you're building. Turn five titles into five tests.
+3. End a session while its WebSocket is open. How long do messages still arrive?
+
+## 19 — Code that looks secure
+
+1. Run `lookalikes.py`, cover the right-hand version, and write it yourself.
+2. In `make_role_lookups`, add a user role that depends on a feature flag. Which test do you need first?
+3. Write the five signature tests from chapter 19 §10 for one endpoint of yours. Which one passes by accident?
