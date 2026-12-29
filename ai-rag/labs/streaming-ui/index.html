@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streaming UI lab</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  body { max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+  #answer { min-height: 6rem; overflow-wrap: anywhere; }
+  .card { border: 1px solid GrayText; border-radius: 8px; padding: 1rem; margin-top: 1rem; }
+  .card h2 { font-size: 1.1rem; margin: 0; }
+  .card p { margin: .25rem 0; }
+</style>
+<h1>Streaming UI lab</h1>
+<p>
+  <button id="start">Start run</button>
+  <button id="stop" disabled>Stop</button>
+  <label><input type="checkbox" id="flaky"> Drop the connection every 8 events</label>
+</p>
+<p id="status" role="status">Idle</p>
+<main>
+  <div id="answer"></div>
+  <div id="surface"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let run = null;
+
+// Text: collect deltas, touch the DOM once per frame, append a text node.
+// Never innerHTML, so markup in model output stays inert.
+let pending = "", scheduled = false;
+function addText(text) {
+  pending += text;
+  if (scheduled) return;
+  scheduled = true;
+  requestAnimationFrame(flushText);
+}
+function flushText() {
+  scheduled = false;
+  $("answer").append(pending);
+  pending = "";
+}
+
+// UI: the agent sends data naming components from this catalog. It cannot send code.
+const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? "" });
+const CATALOG = {
+  Card: () => Object.assign(el("section"), { className: "card" }),
+  Heading: (c) => el("h2", c.text),
+  Text: (c) => el("p", c.text),
+  Link: (c) => {
+    if (!URL.canParse(c.href) || new URL(c.href).protocol !== "https:") return el("p", c.text);
+    return Object.assign(el("a", c.text), { href: c.href, rel: "noopener noreferrer", target: "_blank" });
+  },
+};
+let bindings = new Map();   // data path -> elements showing it
+function render(components) {
+  const byId = new Map(components.map((c) => [c.id, c]));
+  bindings = new Map();
+  const build = (id, ancestors) => {
+    const c = byId.get(id);
+    if (!c || ancestors.includes(id) || !Object.hasOwn(CATALOG, c.component)) return null;
+    const node = CATALOG[c.component](c);
+    if (c.path) bindings.set(c.path, [...(bindings.get(c.path) ?? []), node]);
+    for (const child of c.children ?? []) node.append(build(child, [...ancestors, id]) ?? "");
+    return node;
+  };
+  $("surface").replaceChildren(build("root", []) ?? "");
+}
+
+const HANDLERS = {
+  "text.delta": (e) => addText(e.text),
+  "ui.components": (e) => render(e.components),
+  "ui.data": (e) => (bindings.get(e.path) ?? []).forEach((n) => { n.textContent = e.value; }),
+  "run.finished": () => end("Done"),
+  "run.cancelled": () => end("Stopped"),
+  "run.error": (e) => end(e.message),
+};
+
+function end(message) {
+  run.source.close();        // otherwise EventSource reconnects forever
+  run = null;
+  $("status").textContent = message;
+  $("start").disabled = false;
+  $("stop").disabled = true;
+}
+
+$("start").onclick = async () => {
+  $("start").disabled = true;
+  $("answer").replaceChildren();
+  $("surface").replaceChildren();
+  const res = await fetch("/runs", { method: "POST" });
+  if (!res.ok) { $("status").textContent = "Could not start. Reload the page."; $("start").disabled = false; return; }
+  const { id } = await res.json();
+  const source = new EventSource(`/runs/${id}/events${$("flaky").checked ? "?drop_after=8" : ""}`);
+  run = { id, source };
+  $("stop").disabled = false;
+  source.onopen = () => { $("status").textContent = "Writing"; };
+  source.onerror = () => { if (run) $("status").textContent = "Reconnecting"; };  // it retries by itself
+  source.onmessage = (m) => { const e = JSON.parse(m.data); HANDLERS[e.type]?.(e); };
+};
+
+// Stop is an explicit request. Closing the stream would only stop us listening.
+$("stop").onclick = () => {
+  $("stop").disabled = true;
+  $("status").textContent = "Stopping";
+  fetch(`/runs/${run.id}/cancel`, { method: "POST" });
+};
+</script>
+</html>

@@ -46,6 +46,8 @@ RAG practice from 2023–24 is stale in specific, closable ways:
 | No instrumentation | OTEL GenAI semantic conventions, span per LLM call, trace↔eval linkage | `10` |
 | Cost noticed on the invoice | Per-request, per-tenant, per-model token accounting and budgets | `11` |
 | "It's slow" | Prompt caching, batching, model routing, streaming, fallback | `12` |
+| Stream tokens into a chat bubble | Typed events, resumable runs, agent-drawn UI from a safe catalog | `32`, `33` |
+| Voice as a chain of three calls | Full duplex, learned turn detection, history cut at what was heard | `34` |
 
 Long context also changed the calculus — sometimes the answer is *less* RAG, and knowing when
 is part of the job (`06`).
@@ -93,6 +95,11 @@ keeps every claim honest by construction.
 | [`29-agent-identity-and-delegated-authorization.md`](29-agent-identity-and-delegated-authorization.md) | Agent as principal, token exchange and `act` chains, down-scoping, DPoP, CIBA, workload identity, PEP/PDP, audit | **written** |
 | [`30-context-engineering-for-agents.md`](30-context-engineering-for-agents.md) | Tool search, writing tools for agents, code execution over tools, sub-agents, Agent Skills, compaction, cache-aware loops | **written** |
 | [`31-mcp-tool-design-best-practices.md`](31-mcp-tool-design-best-practices.md) | MCP tool design as an API style guide for agents: REST vs MCP, granularity, names and descriptions, field cookbook (e-mail, display names, BCP 47 languages, phone, dates, money, ids), output design, error taxonomy and messages, idempotency and confirmation, RBAC inside tools, REST wrapping, versioning, tool evals; lab `labs/mcp-tool-design/` | **written** — lab passes |
+| [`32-streaming-transports-and-realtime-connections.md`](32-streaming-transports-and-realtime-connections.md) | SSE, WebSocket, WebRTC and WebTransport for AI products: the event contract, proxies, resumable runs, stop vs disconnect, backpressure, provider WebSocket mode, capacity, security; [`labs/streaming-ui/`](labs/streaming-ui/README.md) | **written** |
+| [`33-agent-user-interfaces-and-generative-ui.md`](33-agent-user-interfaces-and-generative-ui.md) | Agent UIs: rendering streamed Markdown safely, AG-UI, generative UI (pick, describe or send code), A2UI, MCP Apps, artifacts and canvases, approvals, accessibility | **written** |
+| [`34-realtime-voice-agents.md`](34-realtime-voice-agents.md) | Voice agents: pipeline vs speech-to-speech vs full duplex, latency budget, WebRTC and SIP, turn detection, interruption and truncation, evaluation | **written** |
+| [`35-browser-and-computer-use-agents.md`](35-browser-and-computer-use-agents.md) | Browser and computer-use agents: API → page tools → structure → pixels, WebMCP, isolation, what the injection numbers really say, making a site work for agents | **written** |
+| [`36-agentic-search-and-deep-research.md`](36-agentic-search-and-deep-research.md) | Agentic search after grep-vs-index: find a working set, then explore it; deep research architecture, citation checks, stopping, evaluation | **written** |
 | `appendix-a-glossary.md` | | planned |
 | `appendix-b-metric-definitions.md` | Every eval and cost metric, with its exact formula | planned |
 | `appendix-c-eval-recipe-book.md` | Copy-pasteable eval setups | planned |
@@ -131,6 +138,30 @@ agent orchestration — with the evidence graded primary / vendor-published / se
 multimodal retrieval and non-text output (visual documents, tables, images, audio, voice, and the
 pixel injection surface) in appendix N; and whether to train an agent at all — RLVR, GRPO, the
 verifier problem and the five cheaper levers — in appendix O.
+
+**Realtime, interface and research layer (2026-12).** How agents reach people and the web: streaming
+and connections (`32`), agent interfaces (`33`), voice (`34`), browser and computer use (`35`), and
+agentic search with deep research (`36`).
+
+### Gap map: modern topics not covered yet (2026-12-29)
+
+Found by searching every Markdown file in this repository. "Nothing" means no mention at all. The
+order is a judgement: how often the topic comes up in building or interviews, against how much is
+already here.
+
+| Priority | Topic | What exists today | Why it matters |
+|---|---|---|---|
+| **1** | **Coding agents, background agents and harness engineering**: repository instructions, verification loops, sandboxes per task, long unattended runs, review of agent-written code | Pieces in `14` §8, `22`, `28` §7, `30` | The most used kind of agent, and the harness decides much of the result |
+| **1** | **Reasoning models and effort control**: when to pay for thinking, budgets, routing by difficulty, effects on latency and caching | Scattered mentions | It is a cost and latency setting on every request |
+| **1** | **Inference engine internals for engineers**: prefill and decode on separate machines, speculative decoding, KV cache offload and routing | Batching and KV cache in [`appendix-e`](appendix-e-deployment-and-compute.md) and [`ml-inference-platform-design`](../solutions/ml-inference-platform-design.md); the rest is thin | Common in platform interviews. Fits planned chapter `12` |
+| **2** | **AI regulation and governance**: EU AI Act, NIST AI RMF, ISO 42001, turned into engineering tasks | One table row in `17` §10 and a labelling note in appendix N | Transparency and record-keeping become product requirements |
+| **2** | **Small and on-device models**: WebGPU, phones, distillation, choosing local or cloud | Almost nothing | Privacy, offline use and cost |
+| **2** | **Proactive and scheduled agents**: triggers, quiet hours, when to interrupt a person | Almost nothing | Products are moving from "ask" to "it already did it" |
+| **2** | **Synthetic data** for evaluation and training: generation, filtering, contamination | Nothing under that name | Most teams lack labelled data |
+| **3** | **Agent payments**: AP2, x402 and similar protocols | One mention | Early. Learn the authorization model first (`29`) |
+| **3** | **Image and video generation pipelines**: queues, moderation, provenance marks | Thin | A different job shape: long GPU jobs, large files |
+| **3** | **Sites readable by agents**: `llms.txt`, Markdown versions, crawler policy | `35` §7 only | Small topic, unclear benefit |
+| **Watch** | Diffusion language models, world models | Nothing | Research. Nothing to build on yet for this repository's reader |
 
 **Rescope note (2026-10).** Appendix L absorbed the control-plane half of three planned chapters,
 so `11`, `12` and `16` were narrowed to what is left and is still worth its own page: unit

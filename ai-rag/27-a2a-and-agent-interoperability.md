@@ -532,11 +532,13 @@ unrelated project, and is not covered here.
 ### 8.3 AG-UI (agent ↔ frontend)
 
 An open, lightweight, **event-based protocol for agent-human interaction** (repo:
-`github.com/ag-ui-protocol/ag-ui`). Backends emit events from about 16 standard types over any
-event transport (SSE, WebSockets and webhooks are examples), supporting streaming chat,
+`github.com/ag-ui-protocol/ag-ui`). Backends emit typed events (31 types in version 1.0) over any
+event transport (SSE and WebSockets are examples), supporting streaming chat,
 bidirectional state sync, generative UI, frontend tool integration and human-in-the-loop. Its docs
 position it as complementary: MCP gives agents tools, A2A lets agents talk to agents, AG-UI brings
-agents into user-facing apps. Choose it when your problem is *UI*, not *delegation*.
+agents into user-facing apps. Choose it when your problem is *UI*, not *delegation*. Events, resume
+limits and the related A2UI and MCP Apps are in
+[`33`](33-agent-user-interfaces-and-generative-ui.md) §3–§6.
 
 I am deliberately not listing further protocols: for anything else ("ANP", "AP2", ...), verify
 against its own spec before putting it in a design.

@@ -1111,6 +1111,9 @@ path only when it needs to be:
   accuracy, citation recall, calls and tokens per question, reported side by side, as the table
   above does. A change that adds 2 points of accuracy and 8 calls may be a regression.
 
+**Newer evidence (2026-12):** exact-search tools without an index, their size limit, and the design that
+combines both are in [`36`](36-agentic-search-and-deep-research.md), with deep research systems.
+
 ---
 
 ## 6. Multi-query generation

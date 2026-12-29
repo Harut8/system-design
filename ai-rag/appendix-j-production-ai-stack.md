@@ -336,6 +336,9 @@ limits, it can read your SSH keys and send them out through any allowed host (`2
 
 ### 5.1 Topology
 
+The arrow between browser and API, including resume and Stop, is chapter
+[`32`](32-streaming-transports-and-realtime-connections.md).
+
 ```
 browser ──SSE/WebSocket──► API (FastAPI, stateless, N replicas)
                               │  auth → tenant/user/scopes → context

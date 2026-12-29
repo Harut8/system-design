@@ -387,7 +387,7 @@ sampling and roots as things a server may request, but new servers should not.
 
 ### 4.8 MCP Apps (brief)
 
-Official extension `io.modelcontextprotocol/ui` (`ext-apps`): a tool's `_meta.ui.resourceUri` points to a `ui://` HTML resource the host renders in a sandboxed iframe (CSP and permissions in `_meta.ui`), talking to the host over a `postMessage` JSON-RPC dialect. A gateway should treat `ui://` resources as code to review. Message formats not verified in depth.
+Official extension `io.modelcontextprotocol/ui` (`ext-apps`): a tool's `_meta.ui.resourceUri` points to a `ui://` HTML resource the host renders in a sandboxed iframe (CSP and permissions in `_meta.ui`), talking to the host over a `postMessage` JSON-RPC dialect. A gateway should treat `ui://` resources as code to review. The lifecycle, sandbox and security model are in [`33`](33-agent-user-interfaces-and-generative-ui.md) §6.
 
 ---
 

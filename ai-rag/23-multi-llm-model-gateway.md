@@ -1675,6 +1675,9 @@ reason and get ignored.
 >
 > **Real-world example.** A user asks a question in a mobile app. The first words arrive after 0.5 s instead of waiting 8 s for the whole answer. If the user closes the app after 3 s, the tokens already generated were still billed, so the gateway still records their cost.
 
+The browser side, resumable runs and provider WebSocket mode are in
+[`32`](32-streaming-transports-and-realtime-connections.md).
+
 ### 10.1 SSE end-to-end
 
 The gateway has to be a transparent conduit for server-sent events without buffering the entire

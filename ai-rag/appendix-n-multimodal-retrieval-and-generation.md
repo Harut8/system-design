@@ -634,6 +634,12 @@ barge-in policy**. Define what happens when the user speaks while the agent is s
 immediately, finish the sentence, or finish the clause — and make it a tested behaviour, not an
 emergent one.
 
+> **Update, 2026-12.** A third option now exists: a full-duplex voice model that hands reasoning and
+> tools to a separate back end, which weakens the "tool calls" row above. The latency row holds vendor
+> figures for the model alone. One independent benchmark measured about 0.9–1.2 s in realistic
+> conversations. Turn detection, interruption, transport and evaluation have their own chapter:
+> [`34`](34-realtime-voice-agents.md).
+
 ### 6.3 Voice agents inherit every agent problem, plus a clock
 
 A voice agent is an agent (`22`) with a hard real-time deadline, which breaks several patterns

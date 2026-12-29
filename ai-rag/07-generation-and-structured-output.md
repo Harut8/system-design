@@ -1570,7 +1570,10 @@ with client.messages.stream(
 
 ### 10.4 Streaming to the UI: Server-Sent Events
 
-The standard pattern for streaming generation output to a web UI is Server-Sent Events (SSE):
+The standard pattern for streaming generation output to a web UI is Server-Sent Events (SSE). This is the
+minimal version. Resume, Stop, proxies and WebSockets are in
+[`32`](32-streaming-transports-and-realtime-connections.md), and safe rendering in
+[`33`](33-agent-user-interfaces-and-generative-ui.md):
 
 ```python
 from fastapi import FastAPI

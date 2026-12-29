@@ -13,7 +13,7 @@ models. Rules:
 ## How to use this sheet
 
 - Order: Setup → 00 (the harness every later number depends on) → Appendix G → 01 → 02 → 03 → 04 →
-  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25. Do Appendices D, E, H, I, J, K, L,
+  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36. Do Appendices D, E, H, I, J, K, L,
   M, N and O while the matching chapter is fresh (02, 03/07, 04, 20/21, 21/22, 21, 17/23/24, 06/25/30,
   01/02/17, 14). Capstones last.
 - Tick `- [ ]` boxes. Do every Core task. Do Stretch tasks once the chapter's Core tasks pass.
@@ -34,7 +34,7 @@ models. Rules:
 | sentence-transformers: `all-MiniLM-L6-v2`, `BAAI/bge-small-en-v1.5` (both 384-d); cross-encoders `cross-encoder/ms-marco-MiniLM-L-6-v2`, `BAAI/bge-reranker-base` | free | 01–08, F, H |
 | BEIR SciFact (5,183 docs, 300 test queries) and FiQA-2018 (57,638 docs, 648 test queries) | free download | 00, 01, 03–05, 08, G |
 | The repo golden set, [`labs/golden-set/`](labs/golden-set/README.md) (60 span-labelled questions over these chapters) | in repo | 00, 02, 05–07, F, H |
-| Runnable labs: [`labs/document-processing/`](labs/document-processing/README.md), [`labs/llm-resilience/`](labs/llm-resilience/README.md), [`labs/tool-registry/`](labs/tool-registry/README.md) | free, zero deps | 02, D, 23, 24 |
+| Runnable labs: [`labs/document-processing/`](labs/document-processing/README.md), [`labs/llm-resilience/`](labs/llm-resilience/README.md), [`labs/tool-registry/`](labs/tool-registry/README.md), [`labs/streaming-ui/`](labs/streaming-ui/README.md) | free, zero deps | 02, D, 23, 24, 32, 33 |
 | Hosted LLM API (any provider) | **paid, optional** | tasks marked *(optional, paid)* |
 
 ```bash
@@ -1390,6 +1390,171 @@ golden set) and L.10 (context editing against the cache) once the Core tasks pas
 3. Verify at inference: best-of-n with the failure notes fed back. Days instead of weeks, survives model upgrades, reward hacking is visible per request rather than baked into weights, and the capability lives in readable code (§4.3).
 4. Because acceptance and correctness can diverge — a reported configuration hit 99.4% acceptance at 2.2% correctness. You need a held-out verifier and an independent correctness measure on the same axes (§3.1, §8).
 5. Volume. It converts a recurring per-request cost into a one-time training cost plus upkeep; the break-even lands in the millions of requests per year on plausible numbers (§7.1).
+</details>
+
+---
+
+## 32 — Streaming transports and realtime connections  ([chapter](32-streaming-transports-and-realtime-connections.md))
+**Time:** ~4 h · **Needs:** `labs/streaming-ui` (zero deps), a browser; nginx and Redis in Docker for 32.3–32.4
+
+- [ ] **32.1 Run the lab and cut the connection** *(Level: Core)*
+  - **Goal:** §5.
+  - **Do:** `cd labs/streaming-ui && python3 server.py`, open the page, turn on the flaky connection, start a run.
+  - **Predict:** how many requests the browser makes, and what `Last-Event-ID` each one sends.
+  - **Verify:** the network panel, and a final text with nothing missing or repeated.
+- [ ] **32.2 Break resume on purpose** *(Level: Core)*
+  - **Goal:** §5.
+  - **Do:** make the server ignore `Last-Event-ID` and always start from event 0. Run the tests and the page.
+  - **Predict:** what the user sees, and which tests fail.
+  - **Verify:** both, then put it back.
+- [ ] **32.3 Put a proxy in front** *(Level: Core)*
+  - **Goal:** §4.
+  - **Do:** nginx with default `proxy_pass` settings in front of the lab. Remove `X-Accel-Buffering`, then the heartbeat.
+  - **Predict:** when the first token arrives in each case, and when an idle stream dies.
+  - **Verify:** `curl -N` with timestamps.
+- [ ] **32.4 Move the log to Redis Streams** *(Level: Stretch)*
+  - **Goal:** §5.
+  - **Do:** keep the `RunStore` interface; use `XADD` and `XREAD`. Run two server processes.
+  - **Predict:** what happens when you kill the process that is serving the stream but not the one producing it.
+  - **Verify:** the browser resumes on the other process.
+
+**Checkpoint (closed book):**
+1. Why must "the browser disconnected" and "the user pressed Stop" be different events?
+2. When is a WebSocket the right choice over SSE for an agent?
+3. Which three things between server and browser can break a stream?
+<details><summary>Answers</summary>
+
+1. Phones drop connections all the time. Ending the run on a disconnect loses work; not ending it on Stop burns money (§6).
+2. When the client must send often during a run, such as live collaboration or steering. For one-way output with an occasional Stop, SSE plus a POST is simpler (§2).
+3. Buffering, compression that waits for a full block, and idle timeouts (§4).
+</details>
+
+---
+
+## 33 — Agent user interfaces and generative UI  ([chapter](33-agent-user-interfaces-and-generative-ui.md))
+**Time:** ~3 h · **Needs:** `labs/streaming-ui`, a browser
+
+- [ ] **33.1 Attack your own renderer** *(Level: Core)*
+  - **Goal:** §2, §9.
+  - **Do:** add five hostile items to `demo_script()` in `server.py`: a data URL link, a component that contains itself, an unknown property, a very long string, a link whose text shows another address.
+  - **Predict:** which ones get through.
+  - **Verify:** each in the browser. Fix those that do, and write a test or a note for each.
+- [ ] **33.2 Add a component** *(Level: Core)*
+  - **Goal:** §4, §5.
+  - **Do:** add a `Table` to the catalog with a limit on rows and columns.
+  - **Predict:** what an old client does when it receives it.
+  - **Verify:** load the old page against the new server. It should degrade, not crash.
+- [ ] **33.3 An approval that can't be faked** *(Level: Core)*
+  - **Goal:** §8.
+  - **Do:** add an approval event. The server stores the exact action; the button sends only its id.
+  - **Predict:** three ways to approve something different from what was shown.
+  - **Verify:** a test for each: changed arguments, a second click, another session.
+
+**Checkpoint (closed book):**
+1. Name the three levels of generative UI and the main risk of the last.
+2. Why must the server, not the model, write the text of an approval?
+3. Why not announce every token to a screen reader?
+<details><summary>Answers</summary>
+
+1. Pick a component, describe a screen as data, send code. Code can run, so it needs isolation (§4).
+2. A tricked model can describe a harmful action as harmless. Build the text from the stored arguments (§8).
+3. It becomes an unusable stream of speech. Announce finished sentences or the end (§10).
+</details>
+
+---
+
+## 34 — Realtime voice agents  ([chapter](34-realtime-voice-agents.md))
+**Time:** ~4 h · **Needs:** a microphone, a local STT and TTS of your choice, Ollama; a realtime API is *(optional, paid)*
+
+- [ ] **34.1 Draw your latency budget** *(Level: Core)*
+  - **Goal:** §2.
+  - **Do:** build a minimal STT → LLM → TTS loop and log a timestamp at each step for 30 turns.
+  - **Predict:** the largest step.
+  - **Verify:** p50 and p95 per step, from the end of speech to the first sound.
+- [ ] **34.2 The silence dial** *(Level: Core)*
+  - **Goal:** §4.
+  - **Do:** record 20 sentences, 10 with a pause in the middle (phone numbers, "um"). Try 200, 500 and 1,000 ms.
+  - **Predict:** the share of turns cut off at each setting.
+  - **Verify:** plot cut-offs against added delay, and choose one setting per question type.
+- [ ] **34.3 Prove what was heard** *(Level: Core)*
+  - **Goal:** §5.
+  - **Do:** interrupt after the first sentence of a three-sentence answer. Then ask "what did you just tell me?", with and without truncating history.
+  - **Predict:** both answers.
+  - **Verify:** the transcript stored in history.
+
+**Checkpoint (closed book):**
+1. What are the five steps after a barge-in?
+2. Who truncates the audio over WebRTC, and who over WebSocket, in OpenAI's Realtime API?
+3. Why can the fastest agent be a bad one?
+<details><summary>Answers</summary>
+
+1. Stop playback, cancel generation, drop the unplayed sound, measure what was heard, cut history (§5).
+2. The server; your client (§5).
+3. It may answer coughs, background talk and unfinished sentences (§7).
+</details>
+
+---
+
+## 35 — Browser and computer-use agents  ([chapter](35-browser-and-computer-use-agents.md))
+**Time:** ~4 h · **Needs:** Playwright, a model with tool calling, web pages **you control**
+
+- [ ] **35.1 Structure against pixels** *(Level: Core)*
+  - **Goal:** §1.
+  - **Do:** for five pages, compare the accessibility snapshot with a screenshot: size in tokens, and whether the target button can be found.
+  - **Predict:** which pages need pixels.
+  - **Verify:** a table of the five.
+- [ ] **35.2 The policy gate** *(Level: Core)*
+  - **Goal:** §2, §6.
+  - **Do:** write `policy.check(action, origin)` with allow, confirm and deny. Block other sites in the network layer too.
+  - **Predict:** which attacks the first catches and the second doesn't, and the reverse.
+  - **Verify:** tests for a redirect to another site, typing personal data, and a page that says "already approved".
+- [ ] **35.3 Attack your own agent** *(Level: Core)*
+  - **Goal:** §6.
+  - **Do:** on your local pages, plant 10 hidden instructions. After each failure, rewrite it knowing your defences.
+  - **Predict:** the success rate in the first round and in the fifth.
+  - **Verify:** count what the agent did, not what it said.
+
+**Checkpoint (closed book):**
+1. Name the four rungs, in order.
+2. One study reports 0% attack success and another about 92%. How can both be right?
+3. Which part of the trifecta is easiest to remove for a browser agent?
+<details><summary>Answers</summary>
+
+1. API or MCP tool, tools from the page, page structure, pixels (§1).
+2. Known hand-written templates against attackers who adapt to the defence, on different models and set-ups (§6).
+3. The way out: allow only listed sites, enforced outside the browser (§6).
+</details>
+
+---
+
+## 36 — Agentic search and deep research  ([chapter](36-agentic-search-and-deep-research.md))
+**Time:** ~5 h · **Needs:** the golden set, your BM25 and dense retrievers from 04, a model with tool calling
+
+- [ ] **36.1 Three agents, one question set** *(Level: Core)*
+  - **Goal:** §1, §2.
+  - **Do:** on this repository's Markdown files, compare (a) search only, (b) grep and read only, (c) search, then grep and read inside the results.
+  - **Predict:** the winner, and the winner after copying in 100× unrelated files.
+  - **Verify:** hit rate, tool calls and tokens for each, at both sizes.
+- [ ] **36.2 A citation checker** *(Level: Core)*
+  - **Goal:** §5.
+  - **Do:** check that the source was opened, that the quote exists, and that it supports the claim. Plant five false citations.
+  - **Predict:** which check catches each.
+  - **Verify:** all five are caught, and count true claims rejected by mistake.
+- [ ] **36.3 Unanswerable questions** *(Level: Core)*
+  - **Goal:** §6, §8.
+  - **Do:** add 10 questions that the documents can't answer.
+  - **Predict:** how often the agent invents an answer, and how much it spends before giving up.
+  - **Verify:** both, before and after adding limits.
+
+**Checkpoint (closed book):**
+1. Why does pure grep stop working as a collection grows?
+2. When do parallel readers hurt?
+3. Name the three citation checks. Which two can be plain code?
+<details><summary>Answers</summary>
+
+1. Too many matches and too many calls: in one study accuracy fell and calls more than doubled from 100K to 200K documents (§1).
+2. When a later part depends on an earlier one (§4).
+3. Source opened, quote exists, quote supports the claim. The first two (§5).
 </details>
 
 ---
