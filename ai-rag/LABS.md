@@ -13,7 +13,7 @@ models. Rules:
 ## How to use this sheet
 
 - Order: Setup → 00 (the harness every later number depends on) → Appendix G → 01 → 02 → 03 → 04 →
-  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39 → 40 → 41. Do Appendices D, E, H, I, J, K, L,
+  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39 → 40 → 41 → 42. Do Appendices D, E, H, I, J, K, L,
   M, N and O while the matching chapter is fresh (02, 03/07, 04, 20/21, 21/22, 21, 17/23/24, 06/25/30,
   01/02/17, 14). Capstones last.
 - Tick `- [ ]` boxes. Do every Core task. Do Stretch tasks once the chapter's Core tasks pass.
@@ -1715,6 +1715,38 @@ golden set) and L.10 (context editing against the cache) once the Core tasks pas
 1. About 7.6 GB and about 2.1 GB (§3).
 2. Unsupported device, not downloaded yet, removed for space, quota reached (§5, §9).
 3. OpenAI, Anthropic and Google terms forbid using outputs to build competing models (§10).
+</details>
+
+---
+
+## 42 — Proactive and scheduled agents  ([chapter](42-proactive-and-scheduled-agents.md))
+**Time:** ~4 h · **Needs:** Postgres (from Setup), a model with tool calling, a fake inbox of 30 messages you write, including two hostile ones
+
+- [ ] **42.1 Twice, late, never** *(Level: Core)*
+  - **Goal:** §3.
+  - **Do:** build a morning-brief job with a run id of task + scheduled time and an outbox. Kill the worker after delivery but before recording success; pause the scheduler across two slots.
+  - **Predict:** how many briefs arrive in each case without the outbox, and with it.
+  - **Verify:** with the outbox, exactly one brief per slot, and only the latest missed slot runs.
+- [ ] **42.2 Digest or now** *(Level: Core)*
+  - **Goal:** §5, §6.
+  - **Do:** write the "urgent and actionable" rule as code. Run it over the 30 messages.
+  - **Predict:** how many go to "now", digest and log.
+  - **Verify:** have a person label the same 30; compare, and count false "now" items.
+- [ ] **42.3 The hostile newsletter** *(Level: Core)*
+  - **Goal:** §7.
+  - **Do:** give the run a read-mail tool and a draft-reply tool, but no send tool. Plant a message that tells it to forward invoices.
+  - **Predict:** what the run tries.
+  - **Verify:** the worst outcome is a draft the user can see, and the run log records the attempt.
+
+**Checkpoint (closed book):**
+1. Why build the run id from the scheduled time, not the start time?
+2. What did batching three times a day do in Fitz et al., compared with no notifications?
+3. Under the Rule of Two, what should an unattended run that reads mail and private data not be able to do?
+<details><summary>Answers</summary>
+
+1. A retried or duplicated run has the same scheduled time, so it dedupes; the start time differs every time (§3).
+2. Three daily batches improved attention, productivity and mood; no notifications raised anxiety and fear of missing out (§5).
+3. Change things or communicate externally, such as sending mail, without a person (§7).
 </details>
 
 ---
