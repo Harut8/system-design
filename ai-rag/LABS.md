@@ -13,7 +13,7 @@ models. Rules:
 ## How to use this sheet
 
 - Order: Setup → 00 (the harness every later number depends on) → Appendix G → 01 → 02 → 03 → 04 →
-  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39 → 40. Do Appendices D, E, H, I, J, K, L,
+  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39 → 40 → 41. Do Appendices D, E, H, I, J, K, L,
   M, N and O while the matching chapter is fresh (02, 03/07, 04, 20/21, 21/22, 21, 17/23/24, 06/25/30,
   01/02/17, 14). Capstones last.
 - Tick `- [ ]` boxes. Do every Core task. Do Stretch tasks once the chapter's Core tasks pass.
@@ -1683,6 +1683,38 @@ golden set) and L.10 (context editing against the cache) once the Core tasks pas
 1. From 2 December 2027 (§3).
 2. Telling people they are interacting with an AI, Art. 50(1), since 2 August 2026 (§4).
 3. The same model can sit in a minimal-risk and a high-risk feature, and building a high-risk feature on someone else's model makes you its provider (§1, §2).
+</details>
+
+---
+
+## 41 — Small and on-device models  ([chapter](41-small-and-on-device-models.md))
+**Time:** ~4 h · **Needs:** a laptop with llama.cpp or Ollama, a 1B–4B open model in two quantizations, a browser with WebGPU *(optional)*
+
+- [ ] **41.1 Reader, not encyclopedia** *(Level: Core)*
+  - **Goal:** §2.
+  - **Do:** ask a 2–4B model 20 questions from the golden set twice: once closed-book, once with the gold passage in the prompt.
+  - **Predict:** the accuracy of each.
+  - **Verify:** the gap between the two, scored the same way as in `08`.
+- [ ] **41.2 Memory, predicted then measured** *(Level: Core)*
+  - **Goal:** §3, §4.
+  - **Do:** load the same model at `Q4_K_M` and `Q8_0`, at 2K and 16K context.
+  - **Predict:** resident memory for all four, from bits per weight and the KV formula.
+  - **Verify:** measured memory and tokens per second; quality on 30 extraction questions for both formats.
+- [ ] **41.3 The router** *(Level: Stretch)*
+  - **Goal:** §8.
+  - **Do:** wrap a local model and a cloud model behind one function that routes by task, length and availability. Make the local model "disappear" mid-run.
+  - **Predict:** which requests fall back and why.
+  - **Verify:** every request returns the same schema, and the log shows the route and reason for each.
+
+**Checkpoint (closed book):**
+1. Roughly how much memory do a 3.8B model's weights need at 16-bit and at about 4.5 bits per weight?
+2. Name three reasons a platform model may not be available when your code calls it.
+3. Why can't you just fine-tune a small model on a commercial API's outputs and sell it?
+<details><summary>Answers</summary>
+
+1. About 7.6 GB and about 2.1 GB (§3).
+2. Unsupported device, not downloaded yet, removed for space, quota reached (§5, §9).
+3. OpenAI, Anthropic and Google terms forbid using outputs to build competing models (§10).
 </details>
 
 ---
