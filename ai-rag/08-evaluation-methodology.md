@@ -439,6 +439,9 @@ badly your system handles the fragmented, typo-laden, context-dependent thing a 
 Use synthetic for coverage, real for calibration, and **never report an absolute quality number off
 a purely synthetic set** — only deltas.
 
+How to make generated questions harder, check them against a human sample, decontaminate, and stay within
+the generator's terms is in [`43`](43-synthetic-data-for-evaluation-and-training.md).
+
 ### 3.6 Pooling bias and the unjudged-document problem
 
 This is the oldest known failure in retrieval evaluation and it silently affects every RAG eval that

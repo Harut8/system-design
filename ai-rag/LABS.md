@@ -13,7 +13,7 @@ models. Rules:
 ## How to use this sheet
 
 - Order: Setup → 00 (the harness every later number depends on) → Appendix G → 01 → 02 → 03 → 04 →
-  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39 → 40 → 41 → 42. Do Appendices D, E, H, I, J, K, L,
+  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39 → 40 → 41 → 42 → 43. Do Appendices D, E, H, I, J, K, L,
   M, N and O while the matching chapter is fresh (02, 03/07, 04, 20/21, 21/22, 21, 17/23/24, 06/25/30,
   01/02/17, 14). Capstones last.
 - Tick `- [ ]` boxes. Do every Core task. Do Stretch tasks once the chapter's Core tasks pass.
@@ -1747,6 +1747,38 @@ golden set) and L.10 (context editing against the cache) once the Core tasks pas
 1. A retried or duplicated run has the same scheduled time, so it dedupes; the start time differs every time (§3).
 2. Three daily batches improved attention, productivity and mood; no notifications raised anxiety and fear of missing out (§5).
 3. Change things or communicate externally, such as sending mail, without a person (§7).
+</details>
+
+---
+
+## 43 — Synthetic data for evaluation and training  ([chapter](43-synthetic-data-for-evaluation-and-training.md))
+**Time:** ~5 h · **Needs:** the golden set, your retriever from 04, a local model from Setup for generation, a different model family for judging
+
+- [ ] **43.1 Easy questions** *(Level: Core)*
+  - **Goal:** §4.
+  - **Do:** generate 200 questions from chunks, and 200 from one-paragraph summaries of the same documents. Run your retriever on both and on the 60 golden-set questions.
+  - **Predict:** recall@5 on each set.
+  - **Verify:** the chunk-generated set scores highest; report the gap to the golden set.
+- [ ] **43.2 Does it rank like people do?** *(Level: Core)*
+  - **Goal:** §5.
+  - **Do:** pick three retriever configurations. Score them on the synthetic set and on the golden set.
+  - **Predict:** whether the order matches.
+  - **Verify:** both orders, and the share of synthetic items you judge answerable and correct on a 50-item sample.
+- [ ] **43.3 Decontamination** *(Level: Stretch)*
+  - **Goal:** §6.
+  - **Do:** plant 20 golden-set questions, 10 verbatim and 10 paraphrased, into a 2,000-item synthetic training set. Run a 10-gram filter, then an embedding-similarity filter.
+  - **Predict:** how many each filter catches.
+  - **Verify:** the counts, and the threshold you chose for the embedding filter.
+
+**Checkpoint (closed book):**
+1. What is a synthetic eval set good for, and what should you never report from it?
+2. Why do generated questions tend to be easier than real ones?
+3. What kept model collapse bounded in Gerstgrasser et al.?
+<details><summary>Answers</summary>
+
+1. Comparing system versions; never an absolute quality score on its own (§4).
+2. They reuse the source's words and concepts, are single-hop and well-formed; Ma et al. found answer-side concepts in 97 of 100 topics (§4).
+3. Accumulating synthetic data alongside the original real data instead of replacing it (§7).
 </details>
 
 ---

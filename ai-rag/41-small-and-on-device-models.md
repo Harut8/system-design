@@ -306,7 +306,8 @@ that distillation was not available for Anthropic models there.
 | Gemma 4, Qwen3.5 small | Apache 2.0 |
 
 Use an open-weight teacher with a licence that allows it, or the provider's own distillation within its family, and
-get legal review for anything you ship.
+get legal review for anything you ship. Generating and filtering training data more broadly is in
+[`43`](43-synthetic-data-for-evaluation-and-training.md).
 
 ---
 
