@@ -13,7 +13,7 @@ models. Rules:
 ## How to use this sheet
 
 - Order: Setup → 00 (the harness every later number depends on) → Appendix G → 01 → 02 → 03 → 04 →
-  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39 → 40 → 41 → 42 → 43. Do Appendices D, E, H, I, J, K, L,
+  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39 → 40 → 41 → 42 → 43 → 44. Do Appendices D, E, H, I, J, K, L,
   M, N and O while the matching chapter is fresh (02, 03/07, 04, 20/21, 21/22, 21, 17/23/24, 06/25/30,
   01/02/17, 14). Capstones last.
 - Tick `- [ ]` boxes. Do every Core task. Do Stretch tasks once the chapter's Core tasks pass.
@@ -1779,6 +1779,38 @@ golden set) and L.10 (context editing against the cache) once the Core tasks pas
 1. Comparing system versions; never an absolute quality score on its own (§4).
 2. They reuse the source's words and concepts, are single-hop and well-formed; Ma et al. found answer-side concepts in 97 of 100 topics (§4).
 3. Accumulating synthetic data alongside the original real data instead of replacing it (§7).
+</details>
+
+---
+
+## 44 — Agent payments  ([chapter](44-agent-payments.md))
+**Time:** ~3 h · **Needs:** a payment provider's test mode *(optional)*, or a mock checkout you write; no real money
+
+- [ ] **44.1 Evidence and credential** *(Level: Core)*
+  - **Goal:** §2, §5.
+  - **Do:** model a purchase as two records: a signed approval (merchant, items, total, currency, expiry, how the user authenticated) and a credential scoped to that merchant, amount and expiry.
+  - **Predict:** which of five attacks (higher total, other merchant, replay next day, reused credential, a page saying "already approved") each record stops.
+  - **Verify:** a test for each attack against your checkout code.
+- [ ] **44.2 The approval screen** *(Level: Core)*
+  - **Goal:** §9.
+  - **Do:** render the approval from structured checkout data. Make the model's summary of the cart wrong on purpose.
+  - **Predict:** what the user sees.
+  - **Verify:** the screen shows the checkout's real total and merchant, never the model's text.
+- [ ] **44.3 An x402-style endpoint** *(Level: Stretch)*
+  - **Goal:** §7.
+  - **Do:** build a mock endpoint that answers 402 with a price, accepts a signed authorisation with a nonce and validity window, and records settlement after the request runs.
+  - **Predict:** what happens on a replayed signature, an expired one, and a request that fails after verification.
+  - **Verify:** replays and expired signatures are rejected, and a failed request is not settled.
+
+**Checkpoint (closed book):**
+1. What are the two objects every agent-payment design separates?
+2. Why can't a revoked mandate be relied on to stop a credential already issued?
+3. What does x402 lack that consumer purchases need?
+<details><summary>Answers</summary>
+
+1. Evidence of what the user authorised, and a credential scoped to spend only within it (§2).
+2. Revocation stops new credentials, not ones already returned, per Stripe's docs. Keep lifetimes short (§5).
+3. Chargebacks and disputes: settled payments are irreversible (§7).
 </details>
 
 ---

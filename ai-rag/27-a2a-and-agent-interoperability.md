@@ -540,8 +540,9 @@ agents into user-facing apps. Choose it when your problem is *UI*, not *delegati
 limits and the related A2UI and MCP Apps are in
 [`33`](33-agent-user-interfaces-and-generative-ui.md) §3–§6.
 
-I am deliberately not listing further protocols: for anything else ("ANP", "AP2", ...), verify
-against its own spec before putting it in a design.
+I am deliberately not listing further protocols: for anything else ("ANP", ...), verify
+against its own spec before putting it in a design. Agent payment protocols (AP2, ACP, UCP, x402)
+are covered, with their status, in [`44`](44-agent-payments.md).
 
 ---
 
