@@ -466,7 +466,7 @@ HuggingFace runtime when you should be using vLLM gets you the orchestration ben
 
 | Model | Default | When to change |
 |---|---|---|
-| **Generator, self-hosted** | vLLM (continuous batching, PagedAttention, prefix caching) | TensorRT-LLM if you'll pay compile time for the last 20–30%; llm-d if the model exceeds one 8-GPU node |
+| **Generator, self-hosted** | vLLM (continuous batching, PagedAttention, prefix caching) | SGLang or TensorRT-LLM if they beat vLLM on your own traffic (TensorRT-LLM dropped its separate engine-build step in 1.3 and runs on PyTorch); llm-d or Dynamo if the model exceeds one 8-GPU node. Engine internals: [`39`](39-inference-engine-internals.md) |
 | **Generator, hosted** | Provider API | Break-even math in §9.4 — it usually favors the API until you can fill a GPU |
 | **Embeddings, self-hosted** | **TEI** (Rust, Flash Attention, token-budget batching) | Infinity if you need multimodal or many model types from one server; vLLM's pooling mode if you're already running vLLM and want one less component |
 | **Reranker, self-hosted** | TEI (supports cross-encoder/sequence-classification) or ONNX Runtime on CPU for small models | GPU only once §7.3's math says you need it |

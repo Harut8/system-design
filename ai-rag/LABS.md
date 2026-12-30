@@ -13,7 +13,7 @@ models. Rules:
 ## How to use this sheet
 
 - Order: Setup → 00 (the harness every later number depends on) → Appendix G → 01 → 02 → 03 → 04 →
-  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38. Do Appendices D, E, H, I, J, K, L,
+  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39. Do Appendices D, E, H, I, J, K, L,
   M, N and O while the matching chapter is fresh (02, 03/07, 04, 20/21, 21/22, 21, 17/23/24, 06/25/30,
   01/02/17, 14). Capstones last.
 - Tick `- [ ]` boxes. Do every Core task. Do Stretch tasks once the chapter's Core tasks pass.
@@ -1619,6 +1619,38 @@ golden set) and L.10 (context editing against the cache) once the Core tasks pas
 1. No. Thinking is billed in full either way. Hiding it only makes the visible answer start sooner (§7).
 2. Thinking counts toward `max_tokens`, so the model can use the whole limit before writing the answer (§5).
 3. Studies found models often don't mention what drove the answer; reveal rates were often below 20% (§9).
+</details>
+
+---
+
+## 39 — Inference engine internals  ([chapter](39-inference-engine-internals.md))
+**Time:** ~5 h · **Needs:** one GPU with vLLM or SGLang and a small open model (a 1B–8B model works), a load generator that reports TTFT and ITL
+
+- [ ] **39.1 Prefill gets in decode's way** *(Level: Core)*
+  - **Goal:** §1, §3.
+  - **Do:** run steady short-prompt traffic, then add one 16,000-token prompt every few seconds. Repeat with the chunk budget at 2,048 and at 16,384.
+  - **Predict:** p99 ITL for the short requests in each setting, and TTFT for the long ones.
+  - **Verify:** a table of both metrics for both settings.
+- [ ] **39.2 Prompt order and the prefix cache** *(Level: Core)*
+  - **Goal:** §4.
+  - **Do:** send 200 requests that share a 3,000-token preamble. Once with the preamble first, once with a request id and timestamp before it.
+  - **Predict:** the prefix cache hit rate and the mean TTFT of each.
+  - **Verify:** the engine's cache metrics match your prediction.
+- [ ] **39.3 Speculation at low and high load** *(Level: Stretch)*
+  - **Goal:** §7.
+  - **Do:** enable n-gram (prompt lookup) speculation on a summarisation workload. Sweep load from 1 to the engine's limit.
+  - **Predict:** the load at which speculation stops helping.
+  - **Verify:** throughput and ITL curves with and without it, and the measured acceptance length.
+
+**Checkpoint (closed book):**
+1. Why is decode attention memory-bound even at large batch sizes?
+2. What does disaggregating prefill and decode improve, and what does it not?
+3. Work out the KV cache of one 10,000-token request on Llama-3.1-70B in bf16.
+<details><summary>Answers</summary>
+
+1. Each sequence reads its own KV cache, so bytes read grow with the batch as fast as the work does (§1).
+2. It lets TTFT and ITL be tuned separately and controls tail ITL. It does not raise throughput, and the KV copy adds to TTFT (§5).
+3. 2 × 80 × 8 × 128 × 2 bytes = 320 KiB per token, so about 3.3 GB (§2).
 </details>
 
 ---
