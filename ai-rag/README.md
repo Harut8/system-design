@@ -100,6 +100,7 @@ keeps every claim honest by construction.
 | [`34-realtime-voice-agents.md`](34-realtime-voice-agents.md) | Voice agents: pipeline vs speech-to-speech vs full duplex, latency budget, WebRTC and SIP, turn detection, interruption and truncation, evaluation | **written** |
 | [`35-browser-and-computer-use-agents.md`](35-browser-and-computer-use-agents.md) | Browser and computer-use agents: API → page tools → structure → pixels, WebMCP, isolation, what the injection numbers really say, making a site work for agents | **written** |
 | [`36-agentic-search-and-deep-research.md`](36-agentic-search-and-deep-research.md) | Agentic search after grep-vs-index: find a working set, then explore it; deep research architecture, citation checks, stopping, evaluation | **written** |
+| [`37-coding-agents-and-harness-engineering.md`](37-coding-agents-and-harness-engineering.md) | Coding and background agents: instruction files as context not configuration, verification loops and checks the agent can't edit, one sandbox per task, permission prompts vs model reviewers, long unattended runs, parallel agents, reviewing agent PRs, reward hacking, benchmarks and cost per merged PR | **written** |
 | `appendix-a-glossary.md` | | planned |
 | `appendix-b-metric-definitions.md` | Every eval and cost metric, with its exact formula | planned |
 | `appendix-c-eval-recipe-book.md` | Copy-pasteable eval setups | planned |
@@ -149,9 +150,12 @@ Found by searching every Markdown file in this repository. "Nothing" means no me
 order is a judgement: how often the topic comes up in building or interviews, against how much is
 already here.
 
+Rows marked **Covered** were filled in on 2026-12-30. Each new chapter was researched against
+primary sources read that day, and its Sources section says which ones were read only as abstracts.
+
 | Priority | Topic | What exists today | Why it matters |
 |---|---|---|---|
-| **1** | **Coding agents, background agents and harness engineering**: repository instructions, verification loops, sandboxes per task, long unattended runs, review of agent-written code | Pieces in `14` §8, `22`, `28` §7, `30` | The most used kind of agent, and the harness decides much of the result |
+| **1** | **Coding agents, background agents and harness engineering**: repository instructions, verification loops, sandboxes per task, long unattended runs, review of agent-written code | **Covered** in [`37`](37-coding-agents-and-harness-engineering.md) (2026-12-30) | The most used kind of agent, and the harness decides much of the result |
 | **1** | **Reasoning models and effort control**: when to pay for thinking, budgets, routing by difficulty, effects on latency and caching | Scattered mentions | It is a cost and latency setting on every request |
 | **1** | **Inference engine internals for engineers**: prefill and decode on separate machines, speculative decoding, KV cache offload and routing | Batching and KV cache in [`appendix-e`](appendix-e-deployment-and-compute.md) and [`ml-inference-platform-design`](../solutions/ml-inference-platform-design.md); the rest is thin | Common in platform interviews. Fits planned chapter `12` |
 | **2** | **AI regulation and governance**: EU AI Act, NIST AI RMF, ISO 42001, turned into engineering tasks | One table row in `17` §10 and a labelling note in appendix N | Transparency and record-keeping become product requirements |

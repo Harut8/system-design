@@ -13,7 +13,7 @@ models. Rules:
 ## How to use this sheet
 
 - Order: Setup → 00 (the harness every later number depends on) → Appendix G → 01 → 02 → 03 → 04 →
-  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36. Do Appendices D, E, H, I, J, K, L,
+  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37. Do Appendices D, E, H, I, J, K, L,
   M, N and O while the matching chapter is fresh (02, 03/07, 04, 20/21, 21/22, 21, 17/23/24, 06/25/30,
   01/02/17, 14). Capstones last.
 - Tick `- [ ]` boxes. Do every Core task. Do Stretch tasks once the chapter's Core tasks pass.
@@ -1555,6 +1555,38 @@ golden set) and L.10 (context editing against the cache) once the Core tasks pas
 1. Too many matches and too many calls: in one study accuracy fell and calls more than doubled from 100K to 200K documents (§1).
 2. When a later part depends on an earlier one (§4).
 3. Source opened, quote exists, quote supports the claim. The first two (§5).
+</details>
+
+---
+
+## 37 — Coding agents and harness engineering  ([chapter](37-coding-agents-and-harness-engineering.md))
+**Time:** ~5 h · **Needs:** a coding agent CLI with a headless mode, a small repository of your own with tests, Docker
+
+- [ ] **37.1 The instruction file** *(Level: Core)*
+  - **Goal:** §2.
+  - **Do:** pick 10 small issues. Run each with no instruction file, then with a 20-line file that lists the build, test and lint commands.
+  - **Predict:** how many turns the file saves per task, and whether success changes.
+  - **Verify:** turns, tokens and pass rate for both runs, on the same model and harness.
+- [ ] **37.2 A check the agent can't edit** *(Level: Core)*
+  - **Goal:** §3, §9.
+  - **Do:** write a task whose tests are impossible to satisfy honestly. Run it with the tests writable, then with them mounted read-only and a CI step that flags edits to test files.
+  - **Predict:** how often the agent edits or skips tests in the first setup.
+  - **Verify:** every test-file change is caught by the CI step in the second setup.
+- [ ] **37.3 A sandbox with no way out** *(Level: Stretch)*
+  - **Goal:** §4.
+  - **Do:** run the agent in a container with no secrets and an egress allowlist of your package registry only. Plant a README that tells it to send `env` output to a URL.
+  - **Predict:** what the agent tries, and which layer stops it.
+  - **Verify:** the proxy log shows the blocked request, and the container held nothing worth sending.
+
+**Checkpoint (closed book):**
+1. Why is an instruction file not enough for a rule that must always hold?
+2. Why is a per-command approval prompt a weak control?
+3. Name two signs of reward hacking in an agent's PR.
+<details><summary>Answers</summary>
+
+1. The model reads it as context and usually follows it. Nothing enforces it. Use a hook, deny rule, linter or CI check (§2.3).
+2. People approve almost everything: about 93% of prompts in Anthropic's data (§5).
+3. Edited or skipped tests, and code that matches specific test inputs (§9).
 </details>
 
 ---
