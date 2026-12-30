@@ -13,7 +13,7 @@ models. Rules:
 ## How to use this sheet
 
 - Order: Setup → 00 (the harness every later number depends on) → Appendix G → 01 → 02 → 03 → 04 →
-  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39 → 40 → 41 → 42 → 43 → 44. Do Appendices D, E, H, I, J, K, L,
+  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39 → 40 → 41 → 42 → 43 → 44 → 45. Do Appendices D, E, H, I, J, K, L,
   M, N and O while the matching chapter is fresh (02, 03/07, 04, 20/21, 21/22, 21, 17/23/24, 06/25/30,
   01/02/17, 14). Capstones last.
 - Tick `- [ ]` boxes. Do every Core task. Do Stretch tasks once the chapter's Core tasks pass.
@@ -1811,6 +1811,38 @@ golden set) and L.10 (context editing against the cache) once the Core tasks pas
 1. Evidence of what the user authorised, and a credential scoped to spend only within it (§2).
 2. Revocation stops new credentials, not ones already returned, per Stripe's docs. Keep lifetimes short (§5).
 3. Chargebacks and disputes: settled payments are irreversible (§7).
+</details>
+
+---
+
+## 45 — Image and video generation pipelines  ([chapter](45-image-and-video-generation-pipelines.md))
+**Time:** ~4 h · **Needs:** Postgres, object storage (MinIO in Docker works), a stub "provider" you write that takes 5–60 s and sometimes fails; a real image model *(optional)*
+
+- [ ] **45.1 The job model** *(Level: Core)*
+  - **Goal:** §2.
+  - **Do:** build `POST /generations` that returns a job id, with an idempotency key, state mapping from the stub provider, webhooks that sometimes arrive twice or out of order, and a reconciler.
+  - **Predict:** what a double click, a duplicate webhook and a lost webhook each do.
+  - **Verify:** one job and one charge per idempotency key; every job reaches a final state.
+- [ ] **45.2 Fairness** *(Level: Core)*
+  - **Goal:** §4.
+  - **Do:** tenant A submits 200 jobs, tenant B submits 5 a minute later. Run with one FIFO queue, then with per-tenant limits and fair sharing.
+  - **Predict:** B's median wait in both setups.
+  - **Verify:** the measured waits.
+- [ ] **45.3 Where provenance dies** *(Level: Stretch)*
+  - **Goal:** §8.
+  - **Do:** attach a C2PA manifest to a generated image (with the open-source C2PA tools), then resize it, convert it to another format and screenshot it.
+  - **Predict:** after which step the manifest is gone.
+  - **Verify:** check each file with a C2PA verifier. Then see which files your own record still matches: an exact hash matches only the unchanged file, while a perceptual fingerprint usually survives a resize.
+
+**Checkpoint (closed book):**
+1. Why copy outputs to your own storage immediately?
+2. What are the three provenance layers, and what defeats each?
+3. Why is preempting a diffusion job mid-run expensive?
+<details><summary>Answers</summary>
+
+1. Provider links expire, from 10 minutes (Black Forest Labs) to 48 hours (Runway) (§6).
+2. C2PA metadata (stripped by re-encoding and uploads), an invisible watermark (removable by determined attacks), your own server-side record (only works for content you can match) (§8).
+3. Completed denoising steps are lost unless you saved the intermediate state (§4).
 </details>
 
 ---

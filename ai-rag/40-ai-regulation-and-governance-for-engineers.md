@@ -186,7 +186,8 @@ notice belongs in the UI, the greeting your voice agent plays from a recording, 
 The Commission published a voluntary code of practice on marking and labelling in June 2026 and guidelines on
 Art. 50 in July 2026. In practice, marking means C2PA Content Credentials plus an invisible watermark, because
 metadata alone is stripped by most re-encoding. The mechanics, and why your own resize pipeline is the most likely
-place a credential dies, are in [appendix N §6.5](appendix-n-multimodal-retrieval-and-generation.md#65-provenance-c2pa-and-its-one-big-hole).
+place a credential dies, are in [appendix N §6.5](appendix-n-multimodal-retrieval-and-generation.md#65-provenance-c2pa-and-its-one-big-hole)
+and [`45` §8](45-image-and-video-generation-pipelines.md#8-provenance-in-layers).
 
 ---
 
