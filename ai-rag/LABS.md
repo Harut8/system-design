@@ -13,7 +13,7 @@ models. Rules:
 ## How to use this sheet
 
 - Order: Setup → 00 (the harness every later number depends on) → Appendix G → 01 → 02 → 03 → 04 →
-  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37. Do Appendices D, E, H, I, J, K, L,
+  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38. Do Appendices D, E, H, I, J, K, L,
   M, N and O while the matching chapter is fresh (02, 03/07, 04, 20/21, 21/22, 21, 17/23/24, 06/25/30,
   01/02/17, 14). Capstones last.
 - Tick `- [ ]` boxes. Do every Core task. Do Stretch tasks once the chapter's Core tasks pass.
@@ -1587,6 +1587,38 @@ golden set) and L.10 (context editing against the cache) once the Core tasks pas
 1. The model reads it as context and usually follows it. Nothing enforces it. Use a hook, deny rule, linter or CI check (§2.3).
 2. People approve almost everything: about 93% of prompts in Anthropic's data (§5).
 3. Edited or skipped tests, and code that matches specific test inputs (§9).
+</details>
+
+---
+
+## 38 — Reasoning models and effort control  ([chapter](38-reasoning-models-and-effort-control.md))
+**Time:** ~3 h · **Needs:** a hosted reasoning model with an effort setting *(optional, paid)*, the golden set, two routes of your own
+
+- [ ] **38.1 The effort sweep** *(Level: Core)*
+  - **Goal:** §4.
+  - **Do:** for one extraction route and one multi-step route, run 50 questions at every effort level the model supports.
+  - **Predict:** the level where quality stops improving on each route.
+  - **Verify:** a table of quality with intervals, thinking tokens (mean and p95) and time to first visible token per level.
+- [ ] **38.2 The cut-off answer** *(Level: Core)*
+  - **Goal:** §5.
+  - **Do:** set `max_tokens` to the size of a typical answer and run the multi-step route at a high level.
+  - **Predict:** the share of responses that stop at the limit.
+  - **Verify:** your code reports each one as an error, not as an answer.
+- [ ] **38.3 Cache and effort** *(Level: Stretch)*
+  - **Goal:** §6.
+  - **Do:** in a ten-turn cached conversation, change the top-level effort at turn five. Repeat with a fixed level and a per-turn prompt sentence instead.
+  - **Predict:** cache-read tokens in both runs.
+  - **Verify:** the usage records show the difference.
+
+**Checkpoint (closed book):**
+1. Does hiding the thinking text lower the bill?
+2. Why can a route that worked return empty answers after you turn thinking on?
+3. Why not show users the model's reasoning as its explanation?
+<details><summary>Answers</summary>
+
+1. No. Thinking is billed in full either way. Hiding it only makes the visible answer start sooner (§7).
+2. Thinking counts toward `max_tokens`, so the model can use the whole limit before writing the answer (§5).
+3. Studies found models often don't mention what drove the answer; reveal rates were often below 20% (§9).
 </details>
 
 ---

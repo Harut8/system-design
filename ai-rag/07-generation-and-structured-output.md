@@ -146,7 +146,7 @@ are illustrative.)
 | `relevance` | how directly a quote supports a claim, 0 – 1 | — | 0.9 |
 | `fuzzy_threshold`, similarity `ratio` | text similarity (0 – 1) above which a non-exact quote counts as a paraphrase | 0.85 | ratio 0.91 → "paraphrased" |
 | `citation_density` | cited claims ÷ all claims | aim for 1.0 | 4 of 5 claims cited → 0.8 |
-| `budget_tokens` | tokens the model may use for hidden reasoning (extended thinking) | 1K – 16K | 8,192 |
+| `budget_tokens` | tokens the model may use for hidden reasoning (extended thinking). Deprecated: Claude 4.7 and later reject it; use `effort` ([`38`](38-reasoning-models-and-effort-control.md) §2) | 1K – 16K | 8,192 |
 | `max_refinements` | review-and-rewrite rounds in self-critique | 1 | 1 round → up to 3 calls |
 | cache hit rate | share of requests where the cached prefix is reused | 50% – 95% | 90% |
 | `final_k` | number of passages put into the prompt (from `04`) | 5 – 20 | 8 |
