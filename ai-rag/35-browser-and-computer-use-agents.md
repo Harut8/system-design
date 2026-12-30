@@ -256,7 +256,40 @@ Provider classifiers help. Claude's docs say its precautions "remain important e
 4. Offer an API or MCP server for the jobs people automate most.
 5. Consider WebMCP for the top three tasks (§4).
 6. Keep authorization, limits and idempotency on the server.
-7. Decide your policy for automated visitors, and publish it.
+7. Decide your policy for automated visitors, and publish it (§7.1).
+
+### 7.1 What automated visitors read: robots.txt, Markdown, llms.txt
+
+> **In plain words.** Most vendors now send different bots for training, for search, and for fetching a page a
+> user asked about. You set a policy for each. robots.txt is still the main switch, but it is a request, not a lock.
+>
+> **Real-world example.** A docs site blocks every AI bot to stop training. Its pages then stop showing up when users
+> ask an assistant about the product. Blocking only the training bots would have kept them.
+
+The state as of 2026-12-30:
+
+| Lever | What it does | How much it matters today |
+|---|---|---|
+| robots.txt per named bot (RFC 9309) | Training bots (GPTBot, ClaudeBot, Google-Extended) can be blocked separately from search bots (OAI-SearchBot, Claude-SearchBot, PerplexityBot) | The main control. RFC 9309 says the rules "are not a form of access authorization", and crawlers may cache the file for up to 24 hours |
+| User-initiated fetchers | ChatGPT-User and Perplexity-User fetch a page because a user asked | OpenAI says robots.txt rules "may not apply" to ChatGPT-User; Perplexity says Perplexity-User "generally ignores" them. To stop these, enforce at the edge, not in robots.txt |
+| Shared training opt-out | `User-Agent: __usage_ai-training` with `Disallow:` lines in robots.txt | An individual IETF draft by an Anthropic author (2026-11-16), not a standard. Anthropic has recognised it since 2026-10-30, and Google says "early 2027". A `User-Agent: *` group does **not** cover it, so name it |
+| Preference vocabularies | IETF aipref (`train-ai`, `ai-use`, `search`, with a `Content-Usage` header) and Cloudflare's `Content-Signal:` line | Signals only. The aipref vocabulary draft (-09, 2026-12-14) still says it does "NOT REFLECT CONSENSUS", and Cloudflare says "Some companies might simply ignore them" |
+| Markdown copies | Serve `text/markdown` when a client sends `Accept: text/markdown`, with `Vary: Accept`; Cloudflare can convert HTML at the edge (Pro plan and up) | Used mainly by coding agents: Cloudflare names Claude Code and OpenCode as clients that ask for it. Its own post shrank from about 16,180 tokens of HTML to 3,150 of Markdown |
+| llms.txt | A Markdown index at the site root or under a path (llmstxt.org, v2.1); only an H1 is required | Rarely read. Ahrefs found 97% of the files in its sample got no requests in May 2026. Google Search says it ignores llms.txt and Markdown copies, and that they "neither harm nor help". llms-full.txt is not in the spec |
+| Signed bots and paid access | Web Bot Auth signs requests with HTTP Message Signatures (RFC 9421) and a key directory at `/.well-known/http-message-signatures-directory`; Cloudflare's pay-per-crawl answers unpaid, signed crawlers with `402` and a price | Web Bot Auth is a working-group draft, not an RFC, but it is already in use. Paying agents are covered in [`44`](44-agent-payments.md) |
+
+What to do, in order:
+
+1. **Write the policy by purpose.** Decide training, search and user fetches separately, then name each bot in
+   robots.txt. Add the `__usage_ai-training` group as well. It costs nothing.
+2. **Enforce what must be enforced at the edge.** Anything that must not be fetched gets an auth check or a WAF rule.
+   Check bots by their published IP lists or signatures, never by user-agent string alone. Anthropic warns that
+   blocking its IPs can stop it from reading your robots.txt, so use robots.txt for preferences.
+3. **Add Markdown if your readers are developers.** Coding agents use it; chat assistants and Google Search gain
+   little. Keep HTML as the canonical page.
+4. **Treat llms.txt as optional.** It is cheap for a docs site. Return a real 404 when you don't have one, rather
+   than an app shell with status 200. And treat other sites' llms.txt as untrusted text when your own agent reads it
+   ([`17`](17-safety-guardrails-and-prompt-injection.md)).
 
 ---
 
@@ -287,6 +320,8 @@ Provider classifiers help. Claude's docs say its precautions "remain important e
 | Asking for approval at every click | Users click yes without reading | Ask only for consequences |
 | Fixed waits | Slow and still unreliable | Wait for a condition |
 | Trusting "Done!" | Silent failures | Verify the final state (§8) |
+| Blocking every AI bot to stop training | Pages also drop out of AI search and answers | Block training bots by name (§7.1) |
+| robots.txt as the only guard on private pages | User-initiated fetchers may ignore it | Auth or edge rules (§7.1) |
 
 ---
 
@@ -305,7 +340,11 @@ allowlist, separate reading and acting, few rights, confirmation in code. Then t
 **4. WebMCP or MCP?** MCP is a server that agents call without your site being open. WebMCP is tools in the open page,
 using the user's session and visible UI. They complement each other. WebMCP is still changing.
 
-**5. It succeeds 80% of the time in tests. Ship it?** That depends on the other 20%. If failures are detected and
+**5. Should we publish llms.txt?** It is cheap, so a docs site can, but don't expect traffic from it. Studies find
+almost no requests, and Google Search ignores it. Spend the effort on a per-bot robots.txt policy, and on Markdown
+copies if coding agents are your readers (§7.1).
+
+**6. It succeeds 80% of the time in tests. Ship it?** That depends on the other 20%. If failures are detected and
 passed to a person, maybe. If it silently places wrong orders, no.
 
 ---
@@ -321,5 +360,20 @@ Read on 2026-12-29:
   Chrome's guide: https://developer.chrome.com/docs/ai/webmcp ; dated name changes: https://webmcpchangelog.com/navigator-vs-document-modelcontext/
 - Anthropic, Mitigating the risk of prompt injections in browser use (2025-11-24): https://www.anthropic.com/research/prompt-injection-defenses
 - CUA-HandCrafted: https://arxiv.org/abs/2606.05233 ; AdaptiveVPI: https://arxiv.org/abs/2611.29268
+
+Read on 2026-12-30, for §7.1:
+
+- RFC 9309 (robots.txt): https://www.rfc-editor.org/rfc/rfc9309.html
+- OpenAI crawlers: https://developers.openai.com/api/docs/bots ; Anthropic crawlers: https://support.claude.com/en/articles/8896518 ;
+  Perplexity crawlers: https://docs.perplexity.ai/docs/resources/perplexity-crawlers.md ;
+  Google common crawlers: https://developers.google.com/search/docs/crawling-indexing/google-common-crawlers
+- Shared training signal draft: https://datatracker.ietf.org/doc/draft-kelley-aipref-training-preference-signal/ ;
+  aipref vocabulary: https://datatracker.ietf.org/doc/html/draft-ietf-aipref-vocab-09
+- Cloudflare Content Signals: https://blog.cloudflare.com/content-signals-policy ; Markdown for Agents:
+  https://developers.cloudflare.com/fundamentals/reference/markdown-for-agents/ and https://blog.cloudflare.com/markdown-for-agents/ ;
+  pay-per-crawl for crawlers: https://developers.cloudflare.com/ai-crawl-control/features/pay-per-crawl/use-pay-per-crawl-as-ai-owner/crawl-pages/
+- Web Bot Auth draft: https://datatracker.ietf.org/doc/draft-ietf-webbotauth-httpsig-protocol/
+- llms.txt: https://llmstxt.org/ ; Ahrefs study (2026-06-15): https://ahrefs.com/blog/llmstxt-study/ ;
+  Google Search, AI features guide: https://developers.google.com/search/docs/fundamentals/ai-optimization-guide
 
 The studies in §6 were read as abstracts, not in full. "20–50 model calls" in §5 is a planning range, not a measurement.

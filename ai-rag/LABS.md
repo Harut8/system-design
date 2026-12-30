@@ -1513,6 +1513,11 @@ golden set) and L.10 (context editing against the cache) once the Core tasks pas
   - **Do:** on your local pages, plant 10 hidden instructions. After each failure, rewrite it knowing your defences.
   - **Predict:** the success rate in the first round and in the fifth.
   - **Verify:** count what the agent did, not what it said.
+- [ ] **35.4 A policy for automated visitors** *(Level: Stretch)*
+  - **Goal:** §7.1.
+  - **Do:** for a site you run, write a robots.txt that blocks training bots by name, allows search bots, and adds the `__usage_ai-training` group. Serve Markdown when the request sends `Accept: text/markdown`.
+  - **Predict:** which of your rules a `User-Agent: *` group would have covered, and which fetchers may ignore the file.
+  - **Verify:** request a page with and without the Markdown `Accept` header, and check `Content-Type` and `Vary`. Read your logs for a week and count who fetched what.
 
 **Checkpoint (closed book):**
 1. Name the four rungs, in order.

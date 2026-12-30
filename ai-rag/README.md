@@ -172,7 +172,7 @@ primary sources read that day, and its Sources section says which ones were read
 | **2** | **Synthetic data** for evaluation and training: generation, filtering, contamination | **Covered** in [`43`](43-synthetic-data-for-evaluation-and-training.md) (2026-12-30), building on `08` §3.5 | Most teams lack labelled data |
 | **3** | **Agent payments**: AP2, x402 and similar protocols | **Covered** in [`44`](44-agent-payments.md) (2026-12-30) | Early. Learn the authorization model first (`29`) |
 | **3** | **Image and video generation pipelines**: queues, moderation, provenance marks | **Covered** in [`45`](45-image-and-video-generation-pipelines.md) (2026-12-30) | A different job shape: long GPU jobs, large files |
-| **3** | **Sites readable by agents**: `llms.txt`, Markdown versions, crawler policy | `35` §7 only | Small topic, unclear benefit |
+| **3** | **Sites readable by agents**: `llms.txt`, Markdown versions, crawler policy | **Covered** in [`35` §7.1](35-browser-and-computer-use-agents.md#71-what-automated-visitors-read-robotstxt-markdown-llmstxt) (2026-12-30) | Small topic, unclear benefit |
 | **Watch** | Diffusion language models, world models | Nothing | Research. Nothing to build on yet for this repository's reader |
 
 **Rescope note (2026-10).** Appendix L absorbed the control-plane half of three planned chapters,
