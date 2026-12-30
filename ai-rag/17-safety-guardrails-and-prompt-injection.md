@@ -2433,7 +2433,7 @@ ENTERPRISE_POLICY = ContentPolicy(
 | **HIPAA** | US (healthcare) | PHI encryption, access logging, minimum necessary, BAA with LLM provider |
 | **SOX** | US (financial) | Audit trail, data integrity controls |
 | **CCPA/CPRA** | California | Right to know, right to delete, opt-out of sale |
-| **AI Act** | EU | Risk classification, transparency, conformity assessment |
+| **AI Act** | EU | Risk classification, transparency, conformity assessment. Turned into engineering tasks, with the amended 2026 timeline, in [`40`](40-ai-regulation-and-governance-for-engineers.md) |
 
 Compliance is an architectural constraint, not a feature. A RAG system that cannot delete a
 specific person's data from its index on request (GDPR Art. 17) has an architecture problem.

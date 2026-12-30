@@ -704,8 +704,8 @@ gone (S). For your own system, the engineering tasks are three, and they are all
    (`17` §4.7's provenance argument, applied to pixels).
 
 A note on the regulatory tie-in: the AI Act's Article 50 transparency and AI-content-labelling
-duties stayed on their original 2026 schedule when the high-risk deadlines moved (see the
-governance discussion in appendix M's neighbourhood and `17` §4). If you generate images or
+duties stayed on their original 2026 schedule when the high-risk deadlines moved (see
+[`40`](40-ai-regulation-and-governance-for-engineers.md) §3 and §5). If you generate images or
 synthetic audio for EU users, labelling is the obligation that is already live — not a 2027
 problem.
 

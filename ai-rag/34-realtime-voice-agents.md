@@ -276,7 +276,7 @@ voice or turn setting.
 - **Permissions stay on the server.** The model proposes; your code checks the verified caller
   ([`29`](29-agent-identity-and-delegated-authorization.md)).
 - **Say it's an AI, and say if you record.** Laws differ by place. In the EU, the AI Act's duty to tell
-  people they are talking to an AI has reportedly applied since 2 August 2026 (secondary sources). Ask a lawyer.
+  people they are talking to an AI has applied since 2 August 2026 (Art. 50(1); [`40`](40-ai-regulation-and-governance-for-engineers.md) §4). Ask a lawyer.
 - **Take card numbers by keypad**, routed around the model and the recording, to keep PCI scope small.
 - **Speech is untrusted input.** So is a voicemail or anything playing in the background.
 - **Limit call length and concurrent calls.** An open call costs money every second, and phone lines

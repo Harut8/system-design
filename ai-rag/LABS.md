@@ -13,7 +13,7 @@ models. Rules:
 ## How to use this sheet
 
 - Order: Setup → 00 (the harness every later number depends on) → Appendix G → 01 → 02 → 03 → 04 →
-  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39. Do Appendices D, E, H, I, J, K, L,
+  Appendix F → 05 → 06 → 07 → 08 → 17 → 20 → 21 → 22 → 24 → 23 → 25 → 32 → 33 → 34 → 35 → 36 → 37 → 38 → 39 → 40. Do Appendices D, E, H, I, J, K, L,
   M, N and O while the matching chapter is fresh (02, 03/07, 04, 20/21, 21/22, 21, 17/23/24, 06/25/30,
   01/02/17, 14). Capstones last.
 - Tick `- [ ]` boxes. Do every Core task. Do Stretch tasks once the chapter's Core tasks pass.
@@ -1651,6 +1651,38 @@ golden set) and L.10 (context editing against the cache) once the Core tasks pas
 1. Each sequence reads its own KV cache, so bytes read grow with the batch as fast as the work does (§1).
 2. It lets TTFT and ITL be tuned separately and controls tail ITL. It does not raise throughput, and the KV copy adds to TTFT (§5).
 3. 2 × 80 × 8 × 128 × 2 bytes = 320 KiB per token, so about 3.3 GB (§2).
+</details>
+
+---
+
+## 40 — AI regulation and governance for engineers  ([chapter](40-ai-regulation-and-governance-for-engineers.md))
+**Time:** ~3 h · **Needs:** a list of the AI features in a product you know, your tracing setup from `../sre-observability/`
+
+- [ ] **40.1 The register** *(Level: Core)*
+  - **Goal:** §1, §2.
+  - **Do:** write one register row per AI feature: purpose, role, EU risk class with the reason, owner, review trigger.
+  - **Predict:** how many features are high risk, and in which one you are the provider without having trained a model.
+  - **Verify:** have someone else classify the same features from the purposes alone, and compare.
+- [ ] **40.2 A log that survives an erasure request** *(Level: Core)*
+  - **Goal:** §6.
+  - **Do:** build an event log that stores input references, a retention class and a hash chain. Delete one person's inputs.
+  - **Predict:** what the log still proves after the deletion.
+  - **Verify:** the chain still validates, the event remains, the personal data is gone.
+- [ ] **40.3 Documentation from the pipeline** *(Level: Stretch)*
+  - **Goal:** §7.
+  - **Do:** generate an Annex IV-style document from your eval runs, dataset manifest and git log.
+  - **Predict:** which items you can't generate and must write by hand.
+  - **Verify:** regenerate after a model change; the diff shows exactly what changed.
+
+**Checkpoint (closed book):**
+1. When do the EU high-risk duties for Annex III systems apply after the July 2026 amendment?
+2. Which AI Act duty already applies to a customer chatbot?
+3. Why classify per use case and not per model?
+<details><summary>Answers</summary>
+
+1. From 2 December 2027 (§3).
+2. Telling people they are interacting with an AI, Art. 50(1), since 2 August 2026 (§4).
+3. The same model can sit in a minimal-risk and a high-risk feature, and building a high-risk feature on someone else's model makes you its provider (§1, §2).
 </details>
 
 ---
